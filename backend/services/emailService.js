@@ -1,0 +1,41 @@
+import nodemailer from 'nodemailer';
+
+export function isEmailConfigured() {
+  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASSWORD && process.env.SMTP_FROM);
+}
+
+export async function sendPasswordResetEmail(email, token) {
+  if (!isEmailConfigured()) {
+    const error = new Error('Password reset email is not configured. Contact the system administrator.');
+    error.status = 503;
+    throw error;
+  }
+  const frontendUrl = process.env.FRONTEND_URL;
+  if (!frontendUrl) {
+    const error = new Error('Password reset email is not configured. Contact the system administrator.');
+    error.status = 503;
+    throw error;
+  }
+
+  const port = Number(process.env.SMTP_PORT || 587);
+  const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port,
+    secure: process.env.SMTP_SECURE === 'true',
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+  });
+  const resetUrl = new URL('/reset-password', frontendUrl);
+  resetUrl.searchParams.set('token', token);
+  try {
+    await transporter.sendMail({
+      from: process.env.SMTP_FROM,
+      to: email,
+      subject: 'DSCMS password reset',
+      text: `Use this one-time link to reset your DSCMS password. It expires in 30 minutes:\n\n${resetUrl.toString()}\n\nIf you did not request this, ignore this email.`,
+    });
+  } catch {
+    const error = new Error('Password reset email could not be sent. Please try again later.');
+    error.status = 502;
+    throw error;
+  }
+}

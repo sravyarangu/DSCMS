@@ -1,0 +1,28 @@
+import mongoose from 'mongoose';
+
+export const INVENTORY_SECTIONS = ['Process', 'Instrumentation', 'Control System'];
+export const ITEM_CLASSIFICATIONS = ['in_service', 'spare_consumable'];
+
+const inventoryItemSchema = new mongoose.Schema({
+  section: { type: String, required: true, trim: true, enum: INVENTORY_SECTIONS },
+  system: { type: String, required: true, trim: true },
+  subsystem: { type: String, trim: true, default: '' },
+  itemName: { type: String, required: true, trim: true },
+  classification: { type: String, required: true, enum: ITEM_CLASSIFICATIONS },
+  tagNumber: { type: String, trim: true, default: '' },
+  serialNumber: { type: String, trim: true, default: '' },
+  modelNumber: { type: String, trim: true, default: '' },
+  manufacturer: { type: String, trim: true, default: '' },
+  location: { type: String, trim: true, default: '' },
+  availableQuantity: { type: Number, min: 0, default: 0 },
+  reservedQuantity: { type: Number, min: 0, default: 0 },
+  minimumStock: { type: Number, min: 0, default: 0 },
+  reorderLevel: { type: Number, min: 0, default: null },
+  healthCondition: { type: String, trim: true, default: '' },
+  approvalStatus: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'approved', index: true },
+}, { timestamps: true });
+
+inventoryItemSchema.index({ section: 1, system: 1 });
+inventoryItemSchema.index({ classification: 1, approvalStatus: 1 });
+
+export default mongoose.model('InventoryItem', inventoryItemSchema);
