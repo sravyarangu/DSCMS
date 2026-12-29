@@ -1,6 +1,8 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import User from '../models/User.js';
+import Role from '../models/Role.js';
+import { getPermissionsForRole } from '../config/permissions.js';
 
 export async function verifyCredentials(userId, password) {
   const user = await User.findOne({ userId }).select('+passwordHash');
@@ -11,13 +13,20 @@ export async function verifyCredentials(userId, password) {
 
 export function toPublicUser(user) {
   return {
-    id: user.id,
+    id: String(user._id || user.id),
     userId: user.userId,
     name: user.name,
     email: user.email,
     role: user.role,
     section: user.section,
+    permissions: user.permissions || getPermissionsForRole(user.role),
   };
+}
+
+export async function getPublicUser(user) {
+  const role = await Role.findOne({ name: user.role }).select('permissions').lean();
+  const data = typeof user.toObject === 'function' ? user.toObject() : user;
+  return toPublicUser({ ...data, permissions: role?.permissions });
 }
 
 export function hashResetToken(token) {

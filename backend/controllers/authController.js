@@ -2,28 +2,31 @@ import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import User from '../models/User.js';
 import { isEmailConfigured, sendPasswordResetEmail } from '../services/emailService.js';
-import { hashResetToken, toPublicUser, verifyCredentials } from '../services/authService.js';
+import { getPublicUser, hashResetToken, verifyCredentials } from '../services/authService.js';
 import { generateToken, getCookieOptions } from '../utils/generateToken.js';
+import { writeAuditLog } from '../middleware/auditMiddleware.js';
 
 export async function login(request, response) {
   const user = await verifyCredentials(request.body.userId, request.body.password);
   if (!user) return response.status(401).json({ success: false, message: 'Invalid User ID or password.' });
 
+  await writeAuditLog({ user, action: 'login', module: 'auth', recordId: user.id, status: 'Success' });
   const token = generateToken(user.id);
   response.cookie(process.env.COOKIE_NAME || 'dscms_session', token, {
     ...getCookieOptions(),
     maxAge: 8 * 60 * 60 * 1000,
   });
-  return response.json({ success: true, data: { user: toPublicUser(user) } });
+  return response.json({ success: true, data: { user: await getPublicUser(user) } });
 }
 
-export function logout(request, response) {
+export async function logout(request, response) {
+  await writeAuditLog({ user: request.user, action: 'logout', module: 'auth', recordId: request.user.id, status: 'Success' });
   response.clearCookie(process.env.COOKIE_NAME || 'dscms_session', getCookieOptions());
   return response.json({ success: true, message: 'Signed out successfully.' });
 }
 
-export function me(request, response) {
-  return response.json({ success: true, data: { user: toPublicUser(request.user) } });
+export async function me(request, response) {
+  return response.json({ success: true, data: { user: await getPublicUser(request.user) } });
 }
 
 export async function forgotPassword(request, response) {

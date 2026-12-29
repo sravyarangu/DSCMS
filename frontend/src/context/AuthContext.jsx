@@ -21,6 +21,15 @@ export function AuthProvider({ children }) {
     refreshUser();
   }, [refreshUser]);
 
+  useEffect(() => {
+    const onExpired = () => {
+      setUser(null);
+      setLoading(false);
+    };
+    window.addEventListener('dscms:session-expired', onExpired);
+    return () => window.removeEventListener('dscms:session-expired', onExpired);
+  }, []);
+
   const value = useMemo(() => ({
     user,
     loading,

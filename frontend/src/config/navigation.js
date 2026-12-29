@@ -1,0 +1,55 @@
+import { ClipboardList, FileBarChart2, Home, KeyRound, Layers3, Settings2 } from 'lucide-react';
+
+export const MAIN_NAVIGATION = [
+  { label: 'Home', path: '/', icon: Home, permission: 'home.view' },
+  {
+    label: 'Functions',
+    icon: Settings2,
+    children: [
+      { label: 'Purchase Order', path: '/functions/purchase-order', permission: 'purchaseOrder.view' },
+      { label: 'Receipt of Items', path: '/functions/receipt-of-items', permission: 'receipt.view' },
+      { label: 'Equipment Request', path: '/functions/equipment-request', permission: 'equipmentIssue.view' },
+      { label: 'Item Request', path: '/functions/item-request', permission: 'itemRequest.view' },
+      { label: 'Equipment Issue', path: '/functions/equipment-issue', permission: 'equipmentIssue.view' },
+      { label: 'Consumable Item Issue', path: '/functions/consumable-item-issue', permission: 'consumableIssue.view' },
+      { label: 'Consumable Item Transfer', path: '/functions/consumable-item-transfer', permission: 'inventory.view' },
+      { label: 'Item Return', path: '/functions/item-return', permission: 'inventory.view' },
+      { label: 'Item Return Accept', path: '/functions/item-return-accept', permission: 'inventory.view' },
+      { label: 'Location of Item Map', path: '/functions/location-of-item-map', permission: 'inventory.view' },
+      { label: 'Stock', path: '/inventory', permission: 'inventory.view' },
+    ],
+  },
+  {
+    label: 'Reports',
+    icon: FileBarChart2,
+    children: [
+      { label: 'Items', path: '/reports/items', permission: 'reports.view' },
+      { label: 'Location / Tags', path: '/reports/location-tags', permission: 'reports.view' },
+      { label: 'Equipment Stock Details', path: '/reports/equipment-stock-details', permission: 'reports.view' },
+      { label: 'Vendor', path: '/reports/vendor', permission: 'reports.view' },
+      { label: 'Purchase Order', path: '/reports/purchase-order', permission: 'reports.view' },
+      { label: 'Item Requests', path: '/reports/item-requests', permission: 'reports.view' },
+      { label: 'Items Issued', path: '/reports/items-issued', permission: 'reports.view' },
+      { label: 'Equipment Stock Summary', path: '/reports/equipment-stock-summary', permission: 'reports.view' },
+      { label: 'Consumable Stock Summary', path: '/reports/consumable-stock-summary', permission: 'reports.view' },
+      { label: 'Audit Trail', path: '/reports/audit-trail', permission: 'audit.view' },
+    ],
+  },
+  {
+    label: 'Generics',
+    icon: Layers3,
+    children: [
+      { label: 'DBA', path: '/generics/dba', permission: 'generics.view' },
+      { label: 'Item Main Category', path: '/generics/item-main-category', permission: 'generics.view' },
+      { label: 'Item Subcategory', path: '/generics/item-subcategory', permission: 'generics.view' },
+      { label: 'Items', path: '/generics/items', permission: 'generics.view' },
+      { label: 'Area', path: '/generics/area', permission: 'generics.view' },
+      { label: 'System', path: '/generics/system', permission: 'generics.view' },
+      { label: 'Location / Tags', path: '/generics/location-tags', permission: 'generics.view' },
+      { label: 'Vendors', path: '/generics/vendors', permission: 'generics.view' },
+      { label: 'Access Control', path: '/generics/access-control', permission: 'users.manage' },
+    ],
+  },
+  { label: 'MIS', path: '/mis', icon: ClipboardList, permission: 'mis.view' },
+  { label: 'Change Password', path: '/change-password', icon: KeyRound, permission: 'password.change' },
+];

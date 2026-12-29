@@ -9,21 +9,29 @@ export function Clock() {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  return <time dateTime={now.toISOString()}>{now.toLocaleString()}</time>;
+  const formatted = new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(now);
+  return <time dateTime={now.toISOString()}>{formatted}</time>;
 }
 
-export default function AppHeader() {
+export default function ApplicationHeader({ variant = 'app' }) {
   const { user, logout } = useAuth();
   return (
-    <header className="app-header">
+    <header className={`app-header ${variant === 'login' ? 'login-header' : ''}`}>
       <BrandLogo />
-      <div className="brand-title">
-        <strong>Digital Spares &amp; Component Management System</strong>
+      <div className={variant === 'login' ? 'login-header__title' : 'brand-title'}>
+        <strong>Digital Spare and Consumables Management System</strong>
         <span>DSCMS</span>
       </div>
       <div className="header-account">
         <div className="institution">
           <strong>LSSF-SHAR</strong>
+          <span>SDSC SHAR</span>
           <Clock />
         </div>
         {user && (

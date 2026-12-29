@@ -14,6 +14,8 @@ const inventoryItemSchema = new mongoose.Schema({
   modelNumber: { type: String, trim: true, default: '' },
   manufacturer: { type: String, trim: true, default: '' },
   location: { type: String, trim: true, default: '' },
+  masterItem: { type: mongoose.Schema.Types.ObjectId, ref: 'Item', index: true },
+  storageLocation: { type: mongoose.Schema.Types.ObjectId, ref: 'StorageLocation', index: true },
   availableQuantity: { type: Number, min: 0, default: 0 },
   reservedQuantity: { type: Number, min: 0, default: 0 },
   minimumStock: { type: Number, min: 0, default: 0 },
@@ -24,5 +26,9 @@ const inventoryItemSchema = new mongoose.Schema({
 
 inventoryItemSchema.index({ section: 1, system: 1 });
 inventoryItemSchema.index({ classification: 1, approvalStatus: 1 });
+inventoryItemSchema.index(
+  { masterItem: 1, storageLocation: 1 },
+  { unique: true, partialFilterExpression: { masterItem: { $exists: true }, storageLocation: { $exists: true } } },
+);
 
 export default mongoose.model('InventoryItem', inventoryItemSchema);

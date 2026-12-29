@@ -30,8 +30,8 @@ export async function sendPasswordResetEmail(email, token) {
     await transporter.sendMail({
       from: process.env.SMTP_FROM,
       to: email,
-      subject: 'DSCMS password reset',
-      text: `Use this one-time link to reset your DSCMS password. It expires in 30 minutes:\n\n${resetUrl.toString()}\n\nIf you did not request this, ignore this email.`,
+      subject: 'DSCMS | Password reset',
+      text: `Use this one-time link to reset your Digital Spare and Consumables Management System (DSCMS) password. It expires in 30 minutes:\n\n${resetUrl.toString()}\n\nIf you did not request this, ignore this email.`,
     });
   } catch {
     const error = new Error('Password reset email could not be sent. Please try again later.');

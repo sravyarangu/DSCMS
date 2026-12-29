@@ -6,4 +6,11 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
+api.interceptors.response.use(undefined, (error) => {
+  if (error.response?.status === 401) {
+    window.dispatchEvent(new Event('dscms:session-expired'));
+  }
+  return Promise.reject(error);
+});
+
 export default api;

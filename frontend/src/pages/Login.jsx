@@ -3,8 +3,7 @@ import { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth.js';
 import Loading from '../components/common/Loading.jsx';
-import { Clock } from '../components/common/AppHeader.jsx';
-import BrandLogo from '../components/common/BrandLogo.jsx';
+import ApplicationHeader from '../components/common/ApplicationHeader.jsx';
 
 export default function Login() {
   const { user, loading: sessionLoading, login } = useAuth();
@@ -39,11 +38,7 @@ export default function Login() {
 
   return (
     <div className="login-page">
-      <header className="login-header">
-        <BrandLogo />
-        <div className="login-header__title"><strong>Digital Spares &amp; Component Management System</strong><span>DSCMS</span></div>
-        <div className="institution"><strong>LSSF-SHAR</strong><Clock /></div>
-      </header>
+      <ApplicationHeader variant="login" />
       <main className="login-main">
         <section className="login-card">
           <div className="login-card__eyebrow">INTERNAL ACCESS</div>
@@ -61,6 +56,7 @@ export default function Login() {
           <p className="login-card__footnote">Access is limited to authorized personnel.</p>
         </section>
       </main>
+      <footer className="app-footer">Digital Spare and Consumables Management System · SDSC SHAR</footer>
     </div>
   );
 }

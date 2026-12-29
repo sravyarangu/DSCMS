@@ -1,16 +1,16 @@
 import { Outlet } from 'react-router-dom';
-import AppHeader from '../components/common/AppHeader.jsx';
+import ApplicationHeader from '../components/common/ApplicationHeader.jsx';
 import Sidebar from '../components/common/Sidebar.jsx';
 
-export default function DashboardLayout() {
+export default function MainLayout() {
   return (
     <div className="app-shell">
-      <AppHeader />
+      <ApplicationHeader />
       <div className="app-body">
         <Sidebar />
         <main className="main-content"><Outlet /></main>
       </div>
-      <footer className="app-footer">DSCMS · Internal inventory management</footer>
+      <footer className="app-footer">Digital Spare and Consumables Management System · SDSC SHAR</footer>
     </div>
   );
 }

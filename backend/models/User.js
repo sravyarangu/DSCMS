@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
+import { ROLE_LIST } from '../config/roles.js';
 
-export const USER_ROLES = ['Administrative', 'Engineer', 'Supervisor', 'Read-only/Auditor'];
+export const USER_ROLES = ROLE_LIST;
 
 const userSchema = new mongoose.Schema({
   userId: { type: String, required: true, unique: true, trim: true, index: true },
@@ -10,6 +11,8 @@ const userSchema = new mongoose.Schema({
   role: { type: String, required: true, enum: USER_ROLES },
   section: { type: String, trim: true, default: '' },
   isActive: { type: Boolean, default: true, index: true },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   passwordResetTokenHash: { type: String, select: false },
   passwordResetExpiresAt: { type: Date, select: false },
 }, { timestamps: true });

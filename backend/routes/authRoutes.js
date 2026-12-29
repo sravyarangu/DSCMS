@@ -10,7 +10,7 @@ const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHe
 const resetLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
 
 router.post('/login', loginLimiter, validateLogin, validateRequest, asyncHandler(login));
-router.post('/logout', logout);
+router.post('/logout', authenticate, asyncHandler(logout));
 router.get('/me', authenticate, me);
 router.post('/forgot-password', resetLimiter, validateForgotPassword, validateRequest, asyncHandler(forgotPassword));
 router.post('/reset-password', resetLimiter, validateResetPassword, validateRequest, asyncHandler(resetPassword));

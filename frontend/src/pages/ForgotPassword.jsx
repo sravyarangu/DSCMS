@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { authService } from '../services/authService.js';
-import BrandLogo from '../components/common/BrandLogo.jsx';
+import ApplicationHeader from '../components/common/ApplicationHeader.jsx';
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState('');
@@ -41,8 +41,9 @@ export default function ForgotPassword() {
 export function AuthFormShell({ title, description, children }) {
   return (
     <div className="login-page">
-      <header className="login-header"><BrandLogo /><div className="login-header__title"><strong>Digital Spares &amp; Component Management System</strong><span>DSCMS</span></div><div className="institution"><strong>LSSF-SHAR</strong></div></header>
+      <ApplicationHeader variant="login" />
       <main className="login-main"><section className="login-card"><div className="login-card__eyebrow">ACCOUNT RECOVERY</div><h1>{title}</h1><p className="muted">{description}</p>{children}</section></main>
+      <footer className="app-footer">Digital Spare and Consumables Management System · SDSC SHAR</footer>
     </div>
   );
 }
