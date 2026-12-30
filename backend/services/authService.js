@@ -4,8 +4,14 @@ import User from '../models/User.js';
 import Role from '../models/Role.js';
 import { getPermissionsForRole } from '../config/permissions.js';
 
-export async function verifyCredentials(userId, password) {
-  const user = await User.findOne({ userId }).select('+passwordHash');
+export async function verifyCredentials(identifier, password) {
+  const normalizedIdentifier = identifier.trim();
+  const user = await User.findOne({
+    $or: [
+      { userId: normalizedIdentifier },
+      { username: normalizedIdentifier.toLowerCase() },
+    ],
+  }).select('+passwordHash');
   if (!user || !user.isActive) return null;
   if (!await bcrypt.compare(password, user.passwordHash)) return null;
   return user;
@@ -16,9 +22,19 @@ export function toPublicUser(user) {
     id: String(user._id || user.id),
     userId: user.userId,
     name: user.name,
+    username: user.username || user.userId,
     email: user.email,
     role: user.role,
-    section: user.section,
+    department: user.department || user.section || '',
+    section: user.section || user.department || '',
+    assignedSystems: user.assignedSystems || [],
+    assignedSubSystems: user.assignedSubSystems || [],
+    employeeId: user.employeeId || '',
+    designation: user.designation || '',
+    phone: user.phone || '',
+    isActive: user.isActive,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
     permissions: user.permissions || getPermissionsForRole(user.role),
   };
 }

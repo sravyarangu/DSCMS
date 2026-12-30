@@ -22,7 +22,7 @@ export default function Login() {
     event.preventDefault();
     setError('');
     if (!userId.trim() || !password) {
-      setError('Enter both your User ID and password.');
+      setError('Enter your User ID or username and password.');
       return;
     }
     setSubmitting(true);
@@ -45,8 +45,8 @@ export default function Login() {
           <h1>Welcome back</h1>
           <p className="muted">Sign in with your DSCMS account to continue.</p>
           <form onSubmit={handleSubmit} noValidate>
-            <label htmlFor="userId">User ID</label>
-            <div className="input-wrap"><UserRound size={17} aria-hidden="true" /><input autoComplete="username" id="userId" value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="Enter your User ID" /></div>
+            <label htmlFor="userId">User ID or username</label>
+            <div className="input-wrap"><UserRound size={17} aria-hidden="true" /><input autoComplete="username" id="userId" value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="Enter your User ID or username" /></div>
             <label htmlFor="password">Password</label>
             <div className="input-wrap"><LockKeyhole size={17} aria-hidden="true" /><input autoComplete="current-password" id="password" type={showPassword ? 'text' : 'password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" /><button className="password-toggle" type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>
             {error && <p className="form-error" role="alert">{error}</p>}

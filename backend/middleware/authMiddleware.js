@@ -18,6 +18,9 @@ export const authenticate = asyncHandler(async (request, response, next) => {
   if (!user || !user.isActive) {
     return response.status(401).json({ success: false, message: 'Your session is no longer valid.' });
   }
+  if ((claims.sessionVersion || 0) !== (user.sessionVersion || 0)) {
+    return response.status(401).json({ success: false, message: 'Your session is no longer valid. Please sign in again.' });
+  }
   request.user = user;
   next();
 });

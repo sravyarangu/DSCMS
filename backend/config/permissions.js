@@ -14,6 +14,11 @@ export const ROLE_PERMISSIONS = Object.freeze({
     'consumableIssue.view', 'consumableIssue.create', 'consumableIssue.edit', 'consumableIssue.submit', 'consumableIssue.approve', 'consumableIssue.reject', 'consumableIssue.return', 'consumableIssue.post',
     'inventory.view', 'audit.view', 'users.manage', 'permissions.manage',
   ]),
+  [ROLES.APPROVER]: Object.freeze([
+    'home.view', 'dashboard.view', 'reports.view', 'generics.view', 'mis.view', 'password.change',
+    'purchaseOrder.view', 'receipt.view', 'equipment.view', 'item.view',
+    'itemRequest.view', 'equipmentIssue.view', 'consumableIssue.view', 'inventory.view',
+  ]),
   [ENGINEER]: Object.freeze([
     'home.view', 'dashboard.view', 'reports.view', 'generics.view', 'mis.view', 'password.change',
     'purchaseOrder.view', 'purchaseOrder.create', 'purchaseOrder.edit',

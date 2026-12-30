@@ -24,3 +24,11 @@ test('read-only auditor receives read access and no transaction mutations', () =
 test('unknown roles receive no permissions', () => {
   assert.deepEqual(getPermissionsForRole('Unknown'), []);
 });
+
+test('Approvers receive request-view permissions without default workflow mutations', () => {
+  assert.ok(roleHasPermission(ROLES.APPROVER, 'itemRequest.view'));
+  assert.ok(roleHasPermission(ROLES.APPROVER, 'equipmentIssue.view'));
+  assert.ok(!roleHasPermission(ROLES.APPROVER, 'itemRequest.submit'));
+  assert.ok(!roleHasPermission(ROLES.APPROVER, 'itemRequest.approve'));
+  assert.ok(!roleHasPermission(ROLES.APPROVER, 'itemRequest.post'));
+});

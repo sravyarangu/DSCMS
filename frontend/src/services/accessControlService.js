@@ -1,9 +1,13 @@
 import api from './api.js';
 
 export const accessControlService = {
-  async listUsers() {
-    const { data } = await api.get('/access-control/users');
+  async listUsers(filters = {}) {
+    const { data } = await api.get('/access-control/users', { params: filters });
     return data.data.users;
+  },
+  async getUserOptions() {
+    const { data } = await api.get('/access-control/users/options');
+    return data.data;
   },
   async createUser(user) {
     const { data } = await api.post('/access-control/users', user);

@@ -13,6 +13,8 @@ import equipmentIssueRoutes from './routes/equipmentIssueRoutes.js';
 import consumableIssueRoutes from './routes/consumableIssueRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
 import accessRoutes from './routes/accessRoutes.js';
+import controlSystemInventoryRoutes from './routes/controlSystemInventoryRoutes.js';
+import masterDataRoutes from './routes/masterDataRoutes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 
 const app = express();
@@ -33,6 +35,8 @@ app.get('/api/health', (request, response) => response.json({ success: true, dat
 app.use('/api/auth', authRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/access-control', accessRoutes);
+app.use('/api/control-systems/inventory', controlSystemInventoryRoutes);
+app.use('/api/master-data', masterDataRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/purchase-orders', purchaseOrderRoutes);
 app.use('/api/receipts', receiptRoutes);

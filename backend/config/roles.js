@@ -1,5 +1,6 @@
 export const ROLES = Object.freeze({
   ADMINISTRATIVE: 'Administrative',
+  APPROVER: 'Approver',
   ENGINEER: 'Engineer',
   SUPERVISOR: 'Supervisor',
   AUDITOR: 'Read-only/Auditor',

@@ -46,15 +46,17 @@ async function createAdmin() {
     await connectDatabase();
     const userId = (await prompt.question('Admin User ID: ')).trim();
     const name = (await prompt.question('Admin name: ')).trim();
+    const enteredUsername = (await prompt.question('Admin username (blank to use User ID): ')).trim();
+    const username = (enteredUsername || userId).toLowerCase();
     const email = (await prompt.question('Admin email: ')).trim().toLowerCase();
     const password = await askHidden('Password (minimum 12 characters): ');
-    if (!userId || !name || !email || password.length < 12) {
-      throw new Error('User ID, name and email are required; password must be at least 12 characters.');
+    if (!userId || !name || !username || !email || password.length < 12) {
+      throw new Error('User ID, name, username and email are required; password must be at least 12 characters.');
     }
-    const existing = await User.findOne({ $or: [{ userId }, { email }] });
-    if (existing) throw new Error('A user with that User ID or email already exists.');
+    const existing = await User.findOne({ $or: [{ userId }, { username }, { email }] });
+    if (existing) throw new Error('A user with that User ID, username or email already exists.');
     const passwordHash = await bcrypt.hash(password, 12);
-    await User.create({ userId, name, email, passwordHash, role: 'Administrative', isActive: true });
+    await User.create({ userId, username, name, email, passwordHash, role: 'Administrative', isActive: true });
     console.log('Administrative user created.');
   } finally {
     prompt.close();

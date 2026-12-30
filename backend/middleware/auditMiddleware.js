@@ -3,6 +3,10 @@ import ConsumableIssue from '../models/ConsumableIssue.js';
 import Equipment from '../models/Equipment.js';
 import EquipmentIssue from '../models/EquipmentIssue.js';
 import InventoryItem from '../models/InventoryItem.js';
+import InventoryImport from '../models/InventoryImport.js';
+import HealthCondition from '../models/HealthCondition.js';
+import SubsystemMaster from '../models/SubsystemMaster.js';
+import SystemMaster from '../models/SystemMaster.js';
 import Item from '../models/Item.js';
 import ItemIssueRequest from '../models/ItemIssueRequest.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
@@ -15,6 +19,10 @@ const AUDITED_MODELS = {
   equipment: Equipment,
   equipmentIssue: EquipmentIssue,
   inventory: InventoryItem,
+  controlSystemInventory: InventoryImport,
+  'system-master': SystemMaster,
+  'subsystem-master': SubsystemMaster,
+  'health-condition-master': HealthCondition,
   item: Item,
   itemRequest: ItemIssueRequest,
   purchaseOrder: PurchaseOrder,
@@ -43,9 +51,10 @@ function recordIdFromResponse(body) {
   return String(record?._id || record?.id || '');
 }
 
-export async function writeAuditLog({ user, action, module, recordId = '', previousValues = null, updatedValues = null, status, remarks = '' }) {
-  await AuditLog.create({
+export async function writeAuditLog({ user, action, module, recordId = '', previousValues = null, updatedValues = null, status, remarks = '', session }) {
+  const entry = {
     userId: user?._id,
+    userIdentifier: user?.userId || '',
     userName: user?.name || 'Unknown',
     role: user?.role || 'Unknown',
     action,
@@ -55,7 +64,12 @@ export async function writeAuditLog({ user, action, module, recordId = '', previ
     updatedValues: safeValues(updatedValues),
     status,
     remarks,
-  });
+  };
+  if (session) {
+    const [auditRecord] = await AuditLog.create([entry], { session });
+    return auditRecord;
+  }
+  return AuditLog.create(entry);
 }
 
 export function auditRequest(module) {

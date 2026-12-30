@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const auditLogSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  userIdentifier: { type: String, trim: true, default: '' },
   userName: { type: String, required: true, trim: true },
   role: { type: String, required: true, trim: true },
   action: { type: String, required: true, trim: true },

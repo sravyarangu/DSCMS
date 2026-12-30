@@ -12,6 +12,10 @@ export const authService = {
   async logout() {
     await api.post('/auth/logout');
   },
+  async changePassword(passwords) {
+    const { data } = await api.post('/auth/change-password', passwords);
+    return data.message;
+  },
   async requestPasswordReset(email) {
     const { data } = await api.post('/auth/forgot-password', { email });
     return data.message;

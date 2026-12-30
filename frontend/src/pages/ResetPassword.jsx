@@ -17,7 +17,9 @@ export default function ResetPassword() {
     event.preventDefault();
     setError('');
     if (!token) return setError('This reset link is invalid or incomplete.');
-    if (password.length < 12) return setError('Use a password with at least 12 characters.');
+    if (password.length < 12 || password.length > 128 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+      return setError('Use 12–128 characters with uppercase, lowercase, a number, and a symbol.');
+    }
     if (password !== confirmPassword) return setError('Passwords do not match.');
     setLoading(true);
     try {
