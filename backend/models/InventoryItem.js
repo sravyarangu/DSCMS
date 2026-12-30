@@ -30,6 +30,8 @@ const inventoryItemSchema = new mongoose.Schema({
   spareQty: { type: Number, min: 0 },
   minimumSpareQty: { type: Number, min: 0 },
   healthConditionStatus: { type: String, trim: true, default: '' },
+  healthConditionUpdatedAt: { type: Date },
+  healthConditionUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   remarks: { type: String, trim: true, default: '' },
   sectionVariant: { type: String, enum: ['standard', 'sectionIII'] },
   importId: { type: mongoose.Schema.Types.ObjectId, ref: 'InventoryImport', index: true },

@@ -18,16 +18,20 @@ export const itemIssueRequestService = {
     return data.data.issueRequest;
   },
   async submit(id) {
-    await api.post(`/item-issue-requests/${id}/submit`);
+    const { data } = await api.post(`/item-issue-requests/${id}/submit`);
+    return data.message;
   },
   async approve(id, comments = '') {
-    await api.post(`/item-issue-requests/${id}/approve`, { comments });
+    const { data } = await api.post(`/item-issue-requests/${id}/approve`, { comments });
+    return data.message;
   },
   async reject(id, comments = '') {
-    await api.post(`/item-issue-requests/${id}/reject`, { comments });
+    const { data } = await api.post(`/item-issue-requests/${id}/reject`, { comments });
+    return data.message;
   },
   async return(id, comments = '') {
-    await api.post(`/item-issue-requests/${id}/return`, { comments });
+    const { data } = await api.post(`/item-issue-requests/${id}/return`, { comments });
+    return data.message;
   },
   async post(id) {
     await api.post(`/item-issue-requests/${id}/post`);

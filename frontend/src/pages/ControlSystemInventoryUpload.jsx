@@ -4,6 +4,7 @@ import ErrorState from '../components/common/ErrorState.jsx';
 import Loading from '../components/common/Loading.jsx';
 import PageHeader from '../components/common/PageHeader.jsx';
 import { useAuth } from '../hooks/useAuth.js';
+import { usePermission } from '../hooks/usePermission.js';
 import { controlSystemInventoryService } from '../services/controlSystemInventoryService.js';
 
 const EMPTY_FILTERS = { search: '', system: '', subsystem: '', location: '', custodian: '', healthCondition: '' };
@@ -13,13 +14,26 @@ function normalizeValue(value) {
   return String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-function isEngineerAssignedTo(engineer, systemName) {
+function isEngineerAssignedTo(engineer, systemName, subsystemName = '') {
   const systemKey = normalizeValue(systemName);
-  return Boolean(systemKey && engineer.assignedSystems?.some((system) => normalizeValue(system) === systemKey));
+  const subsystemKey = normalizeValue(subsystemName);
+  return Boolean(systemKey
+    && engineer.assignedSystems?.some((system) => normalizeValue(system) === systemKey)
+    && (!subsystemKey || !engineer.assignedSubSystems?.length
+      || engineer.assignedSubSystems.some((subsystem) => normalizeValue(subsystem) === subsystemKey)));
 }
 
-function engineersForSystem(engineers, systemName) {
-  return engineers.filter((engineer) => isEngineerAssignedTo(engineer, systemName));
+function engineersForSystem(engineers, systemName, subsystemName) {
+  return engineers.filter((engineer) => isEngineerAssignedTo(engineer, systemName, subsystemName));
+}
+
+function canEditHealthCondition(user, record, hasPermission) {
+  if (!hasPermission) return false;
+  if (user?.role === 'Administrative') return true;
+  if (user?.role === 'Supervisor') {
+    return normalizeValue(user.section || user.department) === 'control system';
+  }
+  return user?.role === 'Engineer' && isEngineerAssignedTo(user, record.system, record.subsystem);
 }
 
 function downloadFile(blob, filename) {
@@ -38,6 +52,7 @@ export default function ControlSystemInventoryUpload() {
   const canImport = ['Administrative', 'Supervisor'].includes(user?.role);
   const canManageMasters = user?.role === 'Administrative';
   const canViewHistory = canImport;
+  const canUpdateHealthCondition = usePermission('inventory.condition.update');
   const [options, setOptions] = useState({ systems: [], subsystems: {}, locations: [], conditions: [], engineers: [] });
   const [variant, setVariant] = useState('standard');
   const [file, setFile] = useState(null);
@@ -54,6 +69,7 @@ export default function ControlSystemInventoryUpload() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
+  const [savingConditionId, setSavingConditionId] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -160,10 +176,31 @@ export default function ControlSystemInventoryUpload() {
     setAssignmentsDirty(true);
   }
 
+  async function updateHealthCondition(record, healthConditionStatus) {
+    setSavingConditionId(record._id);
+    setError('');
+    setMessage('');
+    try {
+      const result = await controlSystemInventoryService.updateHealthCondition(record._id, healthConditionStatus);
+      setRecords((current) => current.map((entry) => (
+        entry._id === record._id ? { ...entry, ...result.data.inventoryItem } : entry
+      )));
+      const notificationResult = result.data.notifications;
+      setMessage(notificationResult
+        ? `${result.message} In-app alerts sent to ${notificationResult.notified} user(s).${notificationResult.emailNotConfigured ? ` Email is not configured for ${notificationResult.emailNotConfigured} recipient(s).` : ''}${notificationResult.emailFailed ? ` Email failed for ${notificationResult.emailFailed} recipient(s).` : ''}`
+        : result.message);
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'Health condition could not be updated.');
+    } finally {
+      setSavingConditionId('');
+    }
+  }
+
   const blankCustodianRows = preview?.rows.filter((row) => row.custodianWasBlank) || [];
-  const defaultSystems = [...new Set(blankCustodianRows.map((row) => row.System).filter(Boolean))];
   const defaultEngineers = options.engineers.filter((engineer) => (
-    defaultSystems.length > 0 && defaultSystems.every((system) => isEngineerAssignedTo(engineer, system))
+    blankCustodianRows.length > 0 && blankCustodianRows.every((row) => (
+      isEngineerAssignedTo(engineer, row.System, row['Sub system'])
+    ))
   ));
 
   if (loading) return <Loading label="Loading Control Systems inventory…" />;
@@ -249,8 +286,8 @@ export default function ControlSystemInventoryUpload() {
                     <option key={engineer.userId} value={engineer.userId}>{engineer.userId} — {engineer.name}</option>
                   ))}
                 </select>
-                <span className="field-hint">Only active Engineers assigned to every affected System are listed. Row-level choices can override this default.</span>
-                {defaultSystems.length > 0 && defaultEngineers.length === 0 && (
+                <span className="field-hint">Only active Engineers assigned to every affected System and Subsystem are listed. Row-level choices can override this default.</span>
+                {blankCustodianRows.length > 0 && defaultEngineers.length === 0 && (
                   <span className="field-hint">No active Engineer is assigned to every affected System; use the row-level selectors where an eligible Engineer is available.</span>
                 )}
               </label>
@@ -277,13 +314,13 @@ export default function ControlSystemInventoryUpload() {
                           onChange={(event) => updateCustodianOverride(row.rowNumber, event.target.value)}
                         >
                           <option value="">Use default{defaultCustodianUserId ? ` (${defaultCustodianUserId})` : ' / select Engineer'}</option>
-                          {engineersForSystem(options.engineers, row.System).map((engineer) => (
+                          {engineersForSystem(options.engineers, row.System, row['Sub system']).map((engineer) => (
                             <option key={engineer.userId} value={engineer.userId}>{engineer.userId} — {engineer.name}</option>
                           ))}
                         </select>
                       ) : row[header]}
-                      {header === 'Custodian' && row.custodianWasBlank && engineersForSystem(options.engineers, row.System).length === 0 && (
-                        <span className="field-hint">No active Engineer is assigned to this System.</span>
+                      {header === 'Custodian' && row.custodianWasBlank && engineersForSystem(options.engineers, row.System, row['Sub system']).length === 0 && (
+                        <span className="field-hint">No active Engineer is assigned to this System and Subsystem.</span>
                       )}
                     </td>
                   ))}
@@ -340,12 +377,24 @@ export default function ControlSystemInventoryUpload() {
         </form>
         <div className="table-scroll">
           <table className="records-table">
-          <thead><tr><th>S. No.</th><th>System</th><th>Sub system</th><th>Item</th><th>Inservice/Spare</th><th>Tag No</th><th>Location</th><th>Model</th><th>Sr. No</th><th>Make</th><th>Year of Mfg</th><th>Year of Installation</th><th>Service / Shelf Life</th><th>Custodian</th><th>PO Ref</th><th>Qty</th><th>Spares</th><th>Installed Qty</th><th>Spare QTY</th><th>Minimum Spare Qty</th><th>Health condition</th><th>Remarks</th><th>Description</th><th>Firmware Version</th><th>Serial No</th><th>Variant</th></tr></thead>
+          <thead><tr><th>S. No.</th><th>System</th><th>Sub system</th><th>Item</th><th>Inservice/Spare</th><th>Tag No</th><th>Location</th><th>Model</th><th>Sr. No</th><th>Make</th><th>Year of Mfg</th><th>Year of Installation</th><th>Service / Shelf Life</th><th>Custodian</th><th>PO Ref</th><th>Purchase date</th><th>Shelf-life end</th><th>Qty</th><th>Spares</th><th>Installed Qty</th><th>Spare QTY</th><th>Minimum Spare Qty</th><th>Health condition</th><th>Remarks</th><th>Description</th><th>Firmware Version</th><th>Serial No</th><th>Variant</th></tr></thead>
             <tbody>{records.length ? records.map((record) => (
               <tr key={record._id}>
-              <td>{record.sNo || '—'}</td><td>{record.system}</td><td>{record.subsystem || '—'}</td><td>{record.itemName}</td><td>{record.serviceClassification || '—'}</td><td>{record.tagNumber || '—'}</td><td>{record.location || '—'}</td><td>{record.modelNumber || '—'}</td><td>{record.srNo || '—'}</td><td>{record.manufacturer || '—'}</td><td>{record.yearOfMfg || '—'}</td><td>{record.yearOfInstallation || '—'}</td><td>{record.serviceShelfLife || '—'}</td><td>{record.custodianName ? `${record.custodianUserId} — ${record.custodianName}` : record.custodian || '—'}</td><td>{record.poRef || '—'}</td><td>{record.qty ?? '—'}</td><td>{record.spares || '—'}</td><td>{record.installedQty ?? '—'}</td><td>{record.spareQty ?? '—'}</td><td>{record.minimumSpareQty ?? '—'}</td><td>{record.healthConditionStatus || '—'}</td><td>{record.remarks || '—'}</td><td>{record.description || '—'}</td><td>{record.firmwareVersion || '—'}</td><td>{record.serialNumber || '—'}</td><td>{record.sectionVariant}</td>
+              <td>{record.sNo || '—'}</td><td>{record.system}</td><td>{record.subsystem || '—'}</td><td>{record.itemName}</td><td>{record.serviceClassification || '—'}</td><td>{record.tagNumber || '—'}</td><td>{record.location || '—'}</td><td>{record.modelNumber || '—'}</td><td>{record.srNo || '—'}</td><td>{record.manufacturer || '—'}</td><td>{record.yearOfMfg || '—'}</td><td>{record.yearOfInstallation || '—'}</td><td>{record.serviceShelfLife || '—'}</td><td>{record.custodianName ? `${record.custodianUserId} — ${record.custodianName}` : record.custodian || '—'}</td><td>{record.poRef || '—'}</td><td>{record.purchaseDate ? new Date(record.purchaseDate).toLocaleDateString() : record.poRef ? 'No posted receipt' : '—'}</td><td>{record.shelfLifeEndDate ? new Date(record.shelfLifeEndDate).toLocaleDateString() : record.serviceShelfLife ? 'Not calculable' : '—'}</td><td>{record.qty ?? '—'}</td><td>{record.spares || '—'}</td><td>{record.installedQty ?? '—'}</td><td>{record.spareQty ?? '—'}</td><td>{record.minimumSpareQty ?? '—'}</td><td>{canEditHealthCondition(user, record, canUpdateHealthCondition) ? (
+                <select
+                  aria-label={`Health condition for ${record.itemName}`}
+                  value={record.healthConditionStatus || ''}
+                  disabled={savingConditionId === record._id}
+                  onChange={(event) => updateHealthCondition(record, event.target.value)}
+                >
+                  <option value="" disabled>Not set</option>
+                  {[...new Set([...options.conditions, 'Bad', record.healthConditionStatus].filter(Boolean))].map((condition) => (
+                    <option key={condition} value={condition}>{condition}</option>
+                  ))}
+                </select>
+              ) : record.healthConditionStatus || '—'}</td><td>{record.remarks || '—'}</td><td>{record.description || '—'}</td><td>{record.firmwareVersion || '—'}</td><td>{record.serialNumber || '—'}</td><td>{record.sectionVariant}</td>
               </tr>
-          )) : <tr><td colSpan="26">No imported inventory records match these filters.</td></tr>}</tbody>
+          )) : <tr><td colSpan="28">No imported inventory records match these filters.</td></tr>}</tbody>
           </table>
         </div>
         <div className="form-actions">

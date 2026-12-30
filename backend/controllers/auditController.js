@@ -1,4 +1,5 @@
 import AuditLog from '../models/AuditLog.js';
+import { generateReport } from '../services/reportService.js';
 
 export async function listAuditLogs(request, response) {
   const limit = Math.min(Number.parseInt(request.query.limit, 10) || 100, 500);
@@ -11,4 +12,13 @@ export async function listAuditLogs(request, response) {
     .populate('userId', 'userId name')
     .lean();
   return response.json({ success: true, data: { auditLogs: records } });
+}
+
+export async function exportAuditLogs(request, response) {
+  const report = await generateReport('audit-trail', request.user);
+  response.set({
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${report.filename}"`,
+  });
+  return response.send(report.content);
 }

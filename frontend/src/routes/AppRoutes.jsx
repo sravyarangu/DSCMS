@@ -21,12 +21,25 @@ import AuditTrail from '../pages/AuditTrail.jsx';
 import ChangePassword from '../pages/ChangePassword.jsx';
 import ControlSystemInventoryUpload from '../pages/ControlSystemInventoryUpload.jsx';
 import SystemMasters from '../pages/SystemMasters.jsx';
+import ReportDownload from '../pages/ReportDownload.jsx';
+import CurrencyMasters from '../pages/CurrencyMasters.jsx';
 
 const moduleRoutes = MAIN_NAVIGATION.flatMap((group) => (
   group.children
     ? group.children.filter((item) => item.path !== '/inventory').map((item) => ({ ...item, group: group.label }))
     : []
 ));
+const REPORT_IDS = {
+  '/reports/items': 'items',
+  '/reports/location-tags': 'location-tags',
+  '/reports/equipment-stock-details': 'equipment-stock-details',
+  '/reports/vendor': 'vendor',
+  '/reports/purchase-order': 'purchase-order',
+  '/reports/item-requests': 'item-requests',
+  '/reports/items-issued': 'items-issued',
+  '/reports/equipment-stock-summary': 'equipment-stock-summary',
+  '/reports/consumable-stock-summary': 'consumable-stock-summary',
+};
 
 export default function AppRoutes() {
   return (
@@ -48,8 +61,10 @@ export default function AppRoutes() {
                     : path === '/functions/consumable-item-issue' ? <ConsumableItemIssue />
                       : path === '/generics/access-control' ? <AccessControl />
                         : path === '/generics/system' ? <SystemMasters />
+                          : path === '/generics/country-currency' ? <CurrencyMasters />
                         : path === '/reports/audit-trail' ? <AuditTrail />
                           : path === '/functions/control-systems/inventory-upload' ? <ControlSystemInventoryUpload />
+                            : REPORT_IDS[path] ? <ReportDownload title={label} reportId={REPORT_IDS[path]} />
                       : <ModulePlaceholder title={label} group={group} />;
             return <Route key={path} path={path} element={<ProtectedRoute permission={permission}>{page}</ProtectedRoute>} />;
           })}

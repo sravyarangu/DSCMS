@@ -10,7 +10,7 @@ import { usePermission } from '../hooks/usePermission.js';
 import { itemService } from '../services/itemService.js';
 import { itemIssueRequestService } from '../services/itemIssueRequestService.js';
 
-const EMPTY_FORM = { requestDate: '', requestedById: '', approvedById: '', purpose: '', remarks: '' };
+const EMPTY_FORM = { requestDate: '', requestedById: '', system: '', subsystem: '', custodianId: '', purpose: '', remarks: '' };
 const EMPTY_LINE = { itemId: '', quantity: '', need: 'Replacement', remarks: '' };
 
 function toDateInput(value) {
@@ -51,7 +51,7 @@ function summarizeQuantities(lines) {
 export default function ItemRequest() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [options, setOptions] = useState({ users: [], approvers: [], items: [] });
+  const [options, setOptions] = useState({ users: [], items: [], destinations: [] });
   const [requests, setRequests] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
   const [lines, setLines] = useState([]);
@@ -68,14 +68,12 @@ export default function ItemRequest() {
   const canCreate = usePermission('itemRequest.create');
   const canEdit = usePermission('itemRequest.edit');
   const canSubmit = usePermission('itemRequest.submit');
-  const canApprove = usePermission('itemRequest.approve')
-    && (selectedRequest?.submittedBy?._id || selectedRequest?.submittedBy) !== user?.id
-    && (!(selectedRequest?.approvedBy?._id || selectedRequest?.approvedBy)
-      || (selectedRequest.approvedBy?._id || selectedRequest.approvedBy) === user?.id);
-  const canReject = usePermission('itemRequest.reject')
+  const assignedCustodianId = selectedRequest?.approvedBy?._id || selectedRequest?.approvedBy;
+  const canDecide = assignedCustodianId === user?.id
     && (selectedRequest?.submittedBy?._id || selectedRequest?.submittedBy) !== user?.id;
-  const canReturn = usePermission('itemRequest.return')
-    && (selectedRequest?.submittedBy?._id || selectedRequest?.submittedBy) !== user?.id;
+  const canApprove = usePermission('itemRequest.approve') && canDecide;
+  const canReject = usePermission('itemRequest.reject') && canDecide;
+  const canReturn = usePermission('itemRequest.return') && canDecide;
   const canPost = usePermission('itemRequest.post')
     && (selectedRequest?.approvedBy?._id || selectedRequest?.approvedBy) !== user?.id;
   const isDraft = !selectedRequest
@@ -87,7 +85,12 @@ export default function ItemRequest() {
     [options.items],
   );
   const activeLineItem = selectedItem?._id === lineForm.itemId ? selectedItem : null;
-  const noRequestOptions = !loading && (!options.users.length || !options.approvers.length);
+  const noRequestOptions = !loading && (!options.users.length || !options.destinations.length);
+  const systems = [...new Set(options.destinations.map(({ system }) => system))].sort();
+  const availableDestinations = options.destinations.filter(({ system }) => system === form.system);
+  const subsystems = [...new Set(availableDestinations.map(({ subsystem }) => subsystem))].sort();
+  const selectedDestination = availableDestinations.find(({ subsystem }) => subsystem === form.subsystem);
+  const custodianOptions = selectedDestination?.custodians || [];
 
   async function loadRequests(query = search) {
     setRequests(await itemIssueRequestService.list(query));
@@ -172,7 +175,9 @@ export default function ItemRequest() {
     setForm({
       requestDate: toDateInput(request.requestDate),
       requestedById: request.requestedBy?._id || '',
-      approvedById: request.approvedBy?._id || '',
+      system: request.system || '',
+      subsystem: request.subsystem || '',
+      custodianId: request.approvedBy?._id || request.approvedBy || '',
       purpose: request.purpose || '',
       remarks: request.remarks || '',
     });
@@ -207,8 +212,8 @@ export default function ItemRequest() {
     setMessage('');
     if (update && !selectedId) return setError('Select a saved request before updating.');
     if (!update && selectedId) return setError('Clear the selected request before saving a new one.');
-    if (!form.requestDate || !form.requestedById || !form.approvedById || !form.purpose.trim()) {
-      return setError('Request Date, Requested By, Approved By and Purpose are required.');
+    if (!form.requestDate || !form.requestedById || !form.system || !form.subsystem || !form.custodianId || !form.purpose.trim()) {
+      return setError('Request Date, Requested By, System, Subsystem, Custodian and Purpose are required.');
     }
     setSaving(true);
     try {
@@ -233,7 +238,7 @@ export default function ItemRequest() {
     setMessage('');
     setSaving(true);
     try {
-      await itemIssueRequestService[action](selectedId, comments);
+      const actionMessage = await itemIssueRequestService[action](selectedId, comments);
       const updatedRequest = await itemIssueRequestService.list(search);
       setRequests(updatedRequest);
       const record = updatedRequest.find((entry) => entry._id === selectedId);
@@ -241,7 +246,7 @@ export default function ItemRequest() {
         setSelectedRequest(record);
         setFormFromRequest(record);
       }
-      setMessage(`Item request ${action === 'submit' ? 'submitted' : action === 'post' ? 'posted' : action === 'approve' ? 'approved' : 'rejected'}.`);
+      setMessage(actionMessage || `Item request ${action === 'submit' ? 'submitted' : action === 'post' ? 'posted' : action === 'approve' ? 'approved' : 'rejected'}.`);
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {
@@ -269,8 +274,6 @@ export default function ItemRequest() {
   }
 
   const requestedByOptions = options.users.map((entry) => ({ id: entry._id, label: `${entry.userId} — ${entry.name}` }));
-  const approverOptions = options.approvers.map((entry) => ({ id: entry._id, label: `${entry.userId} — ${entry.name} (${entry.role})` }));
-
   if (loading && !requests.length) return <Loading label="Loading item requests…" />;
 
   return (
@@ -284,7 +287,7 @@ export default function ItemRequest() {
       />
       {error && <ErrorState message={error} />}
       {message && <p className="form-success" role="status">{message}</p>}
-      {noRequestOptions && <div className="alert alert--info" role="status">Active users and authorized approvers must be configured before item requests can be saved.</div>}
+      {noRequestOptions && <div className="alert alert--info" role="status">Active requesters and imported System/Subsystem Custodian assignments must be configured before item requests can be saved.</div>}
 
       <section className="panel">
         <div className="panel__heading">
@@ -303,10 +306,28 @@ export default function ItemRequest() {
             <label htmlFor="requestedBy">Requested By <span aria-hidden="true">*</span></label>
             <SearchableSelect id="requestedBy" value={form.requestedById} options={requestedByOptions} onChange={(value) => updateForm('requestedById', value)} placeholder="Search user ID or name" disabled={!isDraft || !requestedByOptions.length} required />
           </div>
-          <div className="field">
-            <label htmlFor="approvedBy">Approved By <span aria-hidden="true">*</span></label>
-            <SearchableSelect id="approvedBy" value={form.approvedById} options={approverOptions} onChange={(value) => updateForm('approvedById', value)} placeholder="Search authorized approver" disabled={!isDraft || !approverOptions.length} required />
-          </div>
+          <label className="field">System <select value={form.system} onChange={(event) => setForm((current) => ({
+            ...current,
+            system: event.target.value,
+            subsystem: '',
+            custodianId: '',
+          }))} disabled={!isDraft || !systems.length} required>
+            <option value="">Select System</option>{systems.map((system) => <option key={system} value={system}>{system}</option>)}
+          </select></label>
+          <label className="field">Subsystem <select value={form.subsystem} onChange={(event) => {
+            const subsystem = event.target.value;
+            const destination = availableDestinations.find((entry) => entry.subsystem === subsystem);
+            setForm((current) => ({
+              ...current,
+              subsystem,
+              custodianId: destination?.custodians.length === 1 ? String(destination.custodians[0].id) : '',
+            }));
+          }} disabled={!isDraft || !form.system || !subsystems.length} required>
+            <option value="">Select Subsystem</option>{subsystems.map((subsystem) => <option key={subsystem} value={subsystem}>{subsystem}</option>)}
+          </select></label>
+          <label className="field">Custodian / Approver <select value={form.custodianId} onChange={(event) => updateForm('custodianId', event.target.value)} disabled={!isDraft || !custodianOptions.length} required>
+            <option value="">Select Custodian</option>{custodianOptions.map((custodian) => <option key={custodian.id} value={custodian.id}>{custodian.userId} — {custodian.name}</option>)}
+          </select><span className="field-hint">Resolved from the uploaded Excel Custodian ID for this System and Subsystem.</span></label>
           <div className="field field--wide">
             <label htmlFor="itemRequestPurpose">Purpose <span aria-hidden="true">*</span></label>
             <textarea id="itemRequestPurpose" rows="2" value={form.purpose} onChange={(event) => updateForm('purpose', event.target.value)} disabled={!isDraft} maxLength={2000} required />
@@ -439,13 +460,13 @@ export default function ItemRequest() {
         ) : (
           <div className="table-scroll">
             <table className="records-table">
-              <thead><tr><th>Request ID</th><th>Date</th><th>Requested By</th><th>Purpose</th><th>Items</th><th>Quantities</th><th>Approver</th><th>Status</th><th>Action</th></tr></thead>
+              <thead><tr><th>Request ID</th><th>Date</th><th>Requested By</th><th>Purpose</th><th>Items</th><th>Quantities</th><th>System / Subsystem</th><th>Custodian</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
                 {requests.map((request) => (
                   <tr key={request._id} className={selectedId === request._id ? 'is-selected' : ''}>
                     <td>{request.requestId}</td><td>{formatDate(request.requestDate)}</td>
                     <td>{request.requestedBy?.userId} — {request.requestedBy?.name}</td><td>{request.purpose}</td><td>{request.items.length}</td>
-                    <td>{summarizeQuantities(request.items)}</td><td>{request.approvedBy?.userId} — {request.approvedBy?.name}</td>
+                    <td>{summarizeQuantities(request.items)}</td><td>{request.system || '—'} / {request.subsystem || '—'}</td><td>{request.approvedBy?.userId} — {request.approvedBy?.name}</td>
                     <td><span className={`status-pill status-pill--${request.status.toLowerCase()}`}>{request.status}</span></td>
                     <td><button className="button button--quiet" type="button" onClick={() => selectRequest(request)}>Select</button></td>
                   </tr>

@@ -20,6 +20,8 @@ const itemIssueRequestSchema = new mongoose.Schema({
   requestDate: { type: Date, required: true },
   requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   section: { type: String, trim: true, default: '' },
+  system: { type: String, trim: true, default: '' },
+  subsystem: { type: String, trim: true, default: '' },
   approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   approvedAt: { type: Date },
   purpose: { type: String, required: true, trim: true, maxlength: 2000 },

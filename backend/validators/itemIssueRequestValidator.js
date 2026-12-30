@@ -7,7 +7,9 @@ export const validateItemIssueRequestId = [
 export const validateItemIssueRequest = [
   body('requestDate').isISO8601().toDate().withMessage('Enter a valid request date.'),
   body('requestedById').isMongoId().withMessage('Select a valid requesting user.'),
-  body('approvedById').isMongoId().withMessage('Select an authorized approver.'),
+  body('system').isString().trim().notEmpty().isLength({ max: 120 }).withMessage('Select a System.'),
+  body('subsystem').isString().trim().notEmpty().isLength({ max: 120 }).withMessage('Select a Subsystem.'),
+  body('custodianId').optional({ values: 'falsy' }).isMongoId().withMessage('Select a valid custodian.'),
   body('purpose').isString().trim().notEmpty().isLength({ max: 2000 }).withMessage('Purpose is required and must be 2,000 characters or fewer.'),
   body('remarks').optional({ values: 'falsy' }).isString().trim().isLength({ max: 4000 }),
   body('items').isArray({ max: 100 }).withMessage('Request items must be a list of no more than 100 lines.'),

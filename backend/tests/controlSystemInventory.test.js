@@ -197,6 +197,15 @@ test('accepts health conditions only when an approved value exists and resolves 
   assert.ok(unknownEngineer.errors[0].messages.some((message) => message.includes('does not match an Engineer account')));
 });
 
+test('accepts Bad as a built-in Excel health condition without a Health Condition master', async () => {
+  const parsed = await parseInventoryWorkbook(
+    await workbookBuffer('standard', [{ ...standardRow, 'Health condition': ' bad ' }]),
+    referenceData({ healthConditions: [] }),
+  );
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.rows[0].record.healthConditionStatus, 'Bad');
+});
+
 test('aggregates global master configuration warnings and marks each affected row', async () => {
   const parsed = await parseInventoryWorkbook(await workbookBuffer('standard', [
     standardRow,
@@ -265,6 +274,22 @@ test('rejects inactive, missing, or system-unauthorized Custodian Engineers', as
     Custodian: 'ENG404',
   }]), referenceData());
   assert.ok(missing.errors[0].messages.some((message) => message.includes('does not match an Engineer account')));
+});
+
+test('rejects a Custodian who is assigned to the System but not the selected Subsystem', async () => {
+  const parsed = await parseInventoryWorkbook(await workbookBuffer('standard', [standardRow]), referenceData({
+    engineers: [{
+      _id: ENGINEER_ID,
+      userId: 'ENG001',
+      name: 'System-only Engineer',
+      isActive: true,
+      assignedSystems: ['Control system'],
+      assignedSubSystems: ['Valve'],
+    }],
+  }));
+  assert.ok(parsed.errors[0].messages.some((message) => (
+    message.includes('not assigned to Subsystem "Cryo" under System "Control system"')
+  )));
 });
 
 test('matches Engineer system assignments stored as ObjectIds, IDs, or populated System objects', async () => {

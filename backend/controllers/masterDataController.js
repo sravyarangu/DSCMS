@@ -1,8 +1,12 @@
 import mongoose from 'mongoose';
+import Currency from '../models/Currency.js';
 import HealthCondition from '../models/HealthCondition.js';
+import PurchaseOrder from '../models/PurchaseOrder.js';
 import SubsystemMaster from '../models/SubsystemMaster.js';
 import SystemMaster from '../models/SystemMaster.js';
 import { normalizeMasterDisplay, normalizeMasterValue } from '../utils/normalizeMasterValue.js';
+import { normalizeCurrencyInput, parseCurrencyCsv } from '../services/currencyImportService.js';
+import { runMongoTransaction } from '../utils/runMongoTransaction.js';
 
 function httpError(message, status) {
   return Object.assign(new Error(message), { status });
@@ -259,4 +263,280 @@ export async function approveHealthCondition(request, response) {
   condition.updatedBy = request.user._id;
   await condition.save();
   return response.json({ success: true, data: { condition: withoutNormalizedName(condition) } });
+}
+
+function withoutNormalizedCountryName(record) {
+  if (!record) return record;
+  const value = typeof record.toObject === 'function' ? record.toObject() : { ...record };
+  delete value.normalizedCountryName;
+  return value;
+}
+
+function currencyDuplicateError(error) {
+  if (error.code === 11000) {
+    throw httpError('This Country and Currency Code combination already exists.', 409);
+  }
+  throw error;
+}
+
+export async function listCurrencies(request, response) {
+  const { search = '', approvalStatus = '', isActive = '', page = '1', limit = '20' } = request.query;
+  if (typeof search !== 'string' || search.length > 120) {
+    throw httpError('Search text must be 120 characters or fewer.', 400);
+  }
+  if (typeof approvalStatus !== 'string'
+    || (approvalStatus && !['pending', 'approved', 'rejected'].includes(approvalStatus))) {
+    throw httpError('Approval status filter is invalid.', 400);
+  }
+  if (typeof isActive !== 'string' || (isActive && !['true', 'false'].includes(isActive))) {
+    throw httpError('Active status filter must be true or false.', 400);
+  }
+  const pageNumber = Number(page);
+  const pageSize = Number(limit);
+  if (!Number.isInteger(pageNumber) || pageNumber < 1
+    || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    throw httpError('Page must be positive and limit must be between 1 and 100.', 400);
+  }
+
+  const filters = [];
+  if (approvalStatus === 'pending') {
+    filters.push({ $or: [{ approvalStatus: 'pending' }, { approvalStatus: { $exists: false } }] });
+  } else if (approvalStatus) {
+    filters.push({ approvalStatus });
+  }
+  if (isActive) filters.push({ isActive: isActive === 'true' });
+  if (search.trim()) {
+    const expression = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filters.push({ $or: [
+      { countryName: expression },
+      { code: expression },
+      { name: expression },
+      { symbol: expression },
+    ] });
+  }
+  const query = filters.length ? { $and: filters } : {};
+  const [records, total] = await Promise.all([
+    Currency.find(query)
+      .sort({ countryName: 1, code: 1 })
+      .skip((pageNumber - 1) * pageSize)
+      .limit(pageSize)
+      .select('-normalizedCountryName -__v')
+      .populate('approvedBy', 'userId name')
+      .lean(),
+    Currency.countDocuments(query),
+  ]);
+  return response.json({
+    success: true,
+    data: {
+      currencies: records,
+      total,
+      page: pageNumber,
+      limit: pageSize,
+      totalPages: Math.ceil(total / pageSize),
+    },
+  });
+}
+
+export async function createCurrency(request, response) {
+  const currencyData = normalizeCurrencyInput(request.body);
+  if (await Currency.exists({
+    normalizedCountryName: currencyData.normalizedCountryName,
+    code: currencyData.code,
+  })) {
+    throw httpError('This Country and Currency Code combination already exists.', 409);
+  }
+  try {
+    const [currency] = await Currency.create([{
+      ...currencyData,
+      isActive: true,
+      approvalStatus: 'pending',
+      createdBy: request.user._id,
+      updatedBy: request.user._id,
+    }]);
+    return response.status(201).json({ success: true, data: { currency: withoutNormalizedCountryName(currency) } });
+  } catch (error) {
+    return currencyDuplicateError(error);
+  }
+}
+
+export async function updateCurrency(request, response) {
+  const currency = await Currency.findById(request.params.id);
+  if (!currency) throw httpError('Currency record not found.', 404);
+  validateActiveFlag(request.body.isActive);
+
+  const identityFields = ['countryName', 'code', 'name', 'symbol'];
+  const identityProvided = identityFields.some((field) => request.body[field] !== undefined);
+  if (identityProvided) {
+    const normalized = normalizeCurrencyInput({ ...currency.toObject(), ...request.body });
+    const countryChanged = normalized.normalizedCountryName !== currency.normalizedCountryName;
+    const codeChanged = normalized.code !== currency.code;
+    const detailsChanged = countryChanged || codeChanged
+      || normalized.name !== currency.name
+      || normalized.symbol !== currency.symbol;
+    if (detailsChanged) {
+      if (codeChanged && await PurchaseOrder.exists({ currency: currency._id })) {
+        throw httpError('Currency codes used by Purchase Orders cannot be changed. Add a new Country and Currency combination instead.', 409);
+      }
+      if (countryChanged || codeChanged) {
+        const duplicate = await Currency.exists({
+          _id: { $ne: currency._id },
+          normalizedCountryName: normalized.normalizedCountryName,
+          code: normalized.code,
+        });
+        if (duplicate) throw httpError('This Country and Currency Code combination already exists.', 409);
+      }
+      Object.assign(currency, normalized);
+      currency.approvalStatus = 'pending';
+      currency.approvedBy = undefined;
+      currency.approvedAt = undefined;
+    }
+  }
+  if (request.body.isActive !== undefined) currency.isActive = request.body.isActive;
+  currency.updatedBy = request.user._id;
+  try {
+    await currency.save();
+    return response.json({ success: true, data: { currency: withoutNormalizedCountryName(currency) } });
+  } catch (error) {
+    return currencyDuplicateError(error);
+  }
+}
+
+export async function approveCurrency(request, response) {
+  const currency = await Currency.findById(request.params.id);
+  if (!currency) throw httpError('Currency record not found.', 404);
+  if (!currency.isActive) throw httpError('An inactive currency cannot be approved.', 409);
+  const normalized = normalizeCurrencyInput(currency.toObject());
+  Object.assign(currency, normalized);
+  currency.approvalStatus = 'approved';
+  currency.approvedBy = request.user._id;
+  currency.approvedAt = new Date();
+  currency.updatedBy = request.user._id;
+  await currency.save();
+  return response.json({ success: true, data: { currency: withoutNormalizedCountryName(currency) } });
+}
+
+export async function deleteCurrency(request, response) {
+  if (await PurchaseOrder.exists({ currency: request.params.id })) {
+    throw httpError('This currency is referenced by a Purchase Order and cannot be deleted. Deactivate it instead.', 409);
+  }
+  const currency = await Currency.findByIdAndDelete(request.params.id).select('_id countryName code');
+  if (!currency) throw httpError('Currency record not found.', 404);
+  return response.json({ success: true, message: `${currency.countryName || currency.code} currency record deleted.` });
+}
+
+export async function downloadCurrencyImportTemplate(request, response) {
+  response.set({
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': 'attachment; filename="country-currency-template.csv"',
+  });
+  return response.send('Country Name,ISO 4217 Currency Code,Currency Name,Currency Symbol\r\n');
+}
+
+export async function previewCurrencyImport(request, response) {
+  if (!request.file) throw httpError('Select a Country and Currency CSV file.', 400);
+  const rows = parseCurrencyCsv(request.file.buffer);
+  const previewRows = [];
+  const seenKeys = new Set();
+  const candidates = [];
+  for (const { rowNumber, record } of rows) {
+    const preview = { rowNumber, record, errors: [], exists: false };
+    try {
+      const normalized = normalizeCurrencyInput(record);
+      preview.record = {
+        countryName: normalized.countryName,
+        code: normalized.code,
+        name: normalized.name,
+        symbol: normalized.symbol,
+      };
+      const key = `${normalized.normalizedCountryName}:${normalized.code}`;
+      if (seenKeys.has(key)) preview.errors.push('This Country and Currency Code combination appears more than once in the file.');
+      else {
+        seenKeys.add(key);
+        candidates.push({ rowNumber, key, normalized });
+      }
+    } catch (error) {
+      preview.errors.push(error.message);
+    }
+    previewRows.push(preview);
+  }
+  if (!candidates.length) {
+    return response.json({ success: true, data: { records: previewRows } });
+  }
+  const existing = await Currency.find({
+    $or: candidates.map(({ normalized }) => ({
+      normalizedCountryName: normalized.normalizedCountryName,
+      code: normalized.code,
+    })),
+  }).select('normalizedCountryName code').lean();
+  const existingKeys = new Set(existing.map(({ normalizedCountryName, code }) => `${normalizedCountryName}:${code}`));
+  for (const { rowNumber, key } of candidates) {
+    const row = previewRows.find((entry) => entry.rowNumber === rowNumber);
+    if (existingKeys.has(key)) {
+      row.exists = true;
+      row.errors.push('This combination already exists and will be skipped during import.');
+    }
+  }
+  return response.json({ success: true, data: { records: previewRows } });
+}
+
+export async function importCurrencies(request, response) {
+  if (!request.file) throw httpError('Select a Country and Currency CSV file.', 400);
+  const rows = parseCurrencyCsv(request.file.buffer);
+  const errors = [];
+  const normalizedRows = [];
+  const seenKeys = new Set();
+  for (const { rowNumber, record } of rows) {
+    try {
+      const normalized = normalizeCurrencyInput(record);
+      const key = `${normalized.normalizedCountryName}:${normalized.code}`;
+      if (seenKeys.has(key)) {
+        errors.push({ rowNumber, message: 'This Country and Currency Code combination appears more than once in the file.' });
+      } else {
+        seenKeys.add(key);
+        normalizedRows.push({ rowNumber, ...normalized });
+      }
+    } catch (error) {
+      errors.push({ rowNumber, message: error.message });
+    }
+  }
+  if (errors.length) {
+    return response.status(422).json({
+      success: false,
+      message: 'No currencies were imported. Correct the CSV errors and retry.',
+      data: { errors },
+    });
+  }
+  if (!normalizedRows.length) throw httpError('The Currency CSV contains no data rows.', 400);
+
+  const existing = await Currency.find({
+    $or: normalizedRows.map(({ normalizedCountryName, code }) => ({ normalizedCountryName, code })),
+  }).select('normalizedCountryName code').lean();
+  const existingKeys = new Set(existing.map(({ normalizedCountryName, code }) => `${normalizedCountryName}:${code}`));
+  const pendingRows = normalizedRows.filter(({ normalizedCountryName, code }) => (
+    !existingKeys.has(`${normalizedCountryName}:${code}`)
+  ));
+  if (pendingRows.length) {
+    try {
+      await runMongoTransaction(async (session) => {
+        await Currency.insertMany(pendingRows.map(({ rowNumber, ...currencyData }) => ({
+          ...currencyData,
+          isActive: true,
+          approvalStatus: 'pending',
+          createdBy: request.user._id,
+          updatedBy: request.user._id,
+        })), { session, ordered: true });
+      });
+    } catch (error) {
+      return currencyDuplicateError(error);
+    }
+  }
+  return response.status(201).json({
+    success: true,
+    message: `${pendingRows.length} currency record(s) imported as pending approval.`,
+    data: {
+      imported: pendingRows.length,
+      skippedExisting: normalizedRows.length - pendingRows.length,
+      approvalStatus: 'pending',
+    },
+  });
 }

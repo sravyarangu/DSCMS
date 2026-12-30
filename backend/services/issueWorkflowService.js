@@ -41,6 +41,9 @@ export async function submitIssue(Model, module, id, userId, role) {
     if (!['Draft', 'Returned for Correction'].includes(issue.status)) {
       throw httpError('Only draft or returned requests can be submitted.', 409);
     }
+    if (module === 'ItemIssueRequest' && issue.approvedBy?.toString() === userId.toString()) {
+      throw httpError('The assigned Custodian cannot submit and approve the same request.', 403);
+    }
     if (!hasIssueLines(issue, module)) throw httpError('Add at least one request line before submission.', 400);
     const lines = stockLines(issue, module);
     if (lines.length) await ensureAvailableStock(lines, session, await requestSection(issue));
@@ -62,6 +65,9 @@ export async function decideIssue(Model, module, id, userId, decision, comments 
     if (issue.status !== 'Pending Approval') throw httpError('Only pending requests can be decided.', 409);
     if (issue.submittedBy?.toString() === userId.toString()) {
       throw httpError('The request submitter cannot approve or reject the same request.', 403);
+    }
+    if (module === 'ItemIssueRequest' && issue.approvedBy?.toString() !== userId.toString()) {
+      throw httpError('Only the Custodian assigned from the imported inventory can decide this request.', 403);
     }
     if (issue.approvedBy && issue.approvedBy.toString() !== userId.toString()) {
       throw httpError('This request is assigned to a different approver.', 403);

@@ -13,7 +13,7 @@ function orderQuery(query) {
   return query
     .select('-attachment.data')
     .populate('vendor', 'vendorCode vendorName')
-    .populate('currency', 'code name')
+    .populate('currency', 'countryName code name symbol isActive approvalStatus')
     .populate('indenter', 'name userId')
     .populate('createdBy', 'name userId')
     .populate('updatedBy', 'name userId');
@@ -36,14 +36,16 @@ function normalizeOrder(body) {
   };
 }
 
-async function validateReferences(order) {
+async function validateReferences(order, { allowExistingCurrency = false } = {}) {
   const [vendor, currency, indenter] = await Promise.all([
     Vendor.findOne({ _id: order.vendor, isActive: true }).select('_id'),
-    Currency.findOne({ _id: order.currency, isActive: true }).select('_id'),
+    Currency.findOne(allowExistingCurrency
+      ? { _id: order.currency }
+      : { _id: order.currency, isActive: true, approvalStatus: 'approved' }).select('_id'),
     User.findOne({ _id: order.indenter, isActive: true }).select('_id'),
   ]);
   if (!vendor) throw httpError('Select an active vendor from the configured vendor records.', 400);
-  if (!currency) throw httpError('Select an active currency from the configured currency records.', 400);
+  if (!currency) throw httpError('Select an active, approved currency from the configured country-currency records.', 400);
   if (!indenter) throw httpError('Select an active indenter from the configured user records.', 400);
 }
 
@@ -57,12 +59,21 @@ function rethrowDuplicateOrderNumber(error) {
 export async function getPurchaseOrderOptions() {
   const [vendors, currencies, indenters] = await Promise.all([
     Vendor.find({ isActive: true }).select('vendorCode vendorName').sort({ vendorCode: 1 }).lean(),
-    Currency.find({ isActive: true }).select('code name').sort({ code: 1 }).lean(),
+    Currency.find({ isActive: true, approvalStatus: 'approved' })
+      .select('countryName code name symbol')
+      .sort({ countryName: 1, code: 1 })
+      .lean(),
     User.find({ isActive: true }).select('userId name').sort({ name: 1 }).lean(),
   ]);
   return {
     vendors: vendors.map(({ _id, vendorCode, vendorName }) => ({ id: _id.toString(), vendorCode, vendorName })),
-    currencies: currencies.map(({ _id, code, name }) => ({ id: _id.toString(), code, name })),
+    currencies: currencies.map(({ _id, countryName, code, name, symbol }) => ({
+      id: _id.toString(),
+      countryName,
+      code,
+      name,
+      symbol,
+    })),
     indenters: indenters.map(({ _id, userId, name }) => ({ id: _id.toString(), userId, name })),
   };
 }
@@ -109,7 +120,8 @@ export async function updatePurchaseOrder(id, body, userId, role, uploadedFile) 
   assertRecordOwnerOrAdministrator(purchaseOrder, userId, role, 'purchase order');
 
   const order = normalizeOrder(body);
-  await validateReferences(order);
+  const currencyUnchanged = String(purchaseOrder.currency) === String(order.currency);
+  await validateReferences(order, { allowExistingCurrency: currencyUnchanged });
   Object.assign(purchaseOrder, order, { updatedBy: userId });
   if (uploadedFile) purchaseOrder.attachment = uploadedFile;
   try {

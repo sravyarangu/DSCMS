@@ -9,17 +9,21 @@ import {
   listImportHistory,
   listImportedInventory,
   previewImport,
+  updateImportedInventoryHealthCondition,
 } from '../controllers/controlSystemInventoryController.js';
 import { auditRequest } from '../middleware/auditMiddleware.js';
 import { authenticate } from '../middleware/authMiddleware.js';
-import { authorizeRoles } from '../middleware/roleMiddleware.js';
+import { authorizePermission, authorizeRoles } from '../middleware/roleMiddleware.js';
 import { ROLES, ROLE_LIST } from '../config/roles.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { validateRequest } from '../validators/authValidator.js';
+import { validateImportedInventoryHealthCondition } from '../validators/controlSystemInventoryValidator.js';
 
 const router = Router();
 const canView = authorizeRoles(...ROLE_LIST);
 const canImport = authorizeRoles(ROLES.ADMINISTRATIVE, ROLES.SUPERVISOR);
 const canViewHistory = authorizeRoles(ROLES.ADMINISTRATIVE, ROLES.SUPERVISOR);
+const canUpdateCondition = authorizePermission('inventory', 'condition.update');
 const uploadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false });
 const allowedMimeTypes = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -51,6 +55,7 @@ router.use(authenticate);
 router.get('/template', canImport, asyncHandler(downloadTemplate));
 router.get('/options', canView, asyncHandler(getReferenceOptions));
 router.get('/records', canView, asyncHandler(listImportedInventory));
+router.patch('/records/:id/health-condition', auditRequest('inventory'), canUpdateCondition, validateImportedInventoryHealthCondition, validateRequest, asyncHandler(updateImportedInventoryHealthCondition));
 router.get('/history', canViewHistory, asyncHandler(listImportHistory));
 router.post('/preview', uploadLimiter, canImport, uploadWorkbook, asyncHandler(previewImport));
 router.post('/import', uploadLimiter, auditRequest('controlSystemInventory'), canImport, uploadWorkbook, asyncHandler(confirmImport));

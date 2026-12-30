@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import InventoryImport from '../models/InventoryImport.js';
 import InventoryItem from '../models/InventoryItem.js';
+import HealthCondition from '../models/HealthCondition.js';
 import { ROLES } from '../config/roles.js';
 import { normalizeMasterValue } from '../utils/normalizeMasterValue.js';
 import { runMongoTransaction } from '../utils/runMongoTransaction.js';
+import { clearHealthConditionBadNotification, notifyHealthConditionBad } from '../services/notificationService.js';
+import { getPostedReceiptDatesByPoReference, getShelfLifeEndDate } from '../services/shelfLifeService.js';
 import {
   createInventoryTemplate,
   fingerprintInventoryRecord,
@@ -218,7 +221,7 @@ export async function getReferenceOptions(request, response) {
       systems,
       subsystems,
       locations: [...new Set(locations)],
-      conditions: references.healthConditions.map(({ name }) => name).sort(),
+      conditions: [...new Set([...references.healthConditions.map(({ name }) => name), 'Bad'])].sort(),
       engineers: [ROLES.ADMINISTRATIVE, ROLES.SUPERVISOR].includes(request.user.role)
         ? references.engineers
           .filter(({ isActive }) => isActive)
@@ -226,6 +229,7 @@ export async function getReferenceOptions(request, response) {
             userId: engineer.userId,
             name: engineer.name,
             assignedSystems: getAssignedSystemNames(engineer, references),
+            assignedSubSystems: engineer.assignedSubSystems || [],
           }))
         : [],
     },
@@ -456,5 +460,85 @@ export async function listImportedInventory(request, response) {
       .lean(),
     InventoryItem.countDocuments(query),
   ]);
-  return response.json({ success: true, data: { records, total, page, limit } });
+  const purchaseDates = await getPostedReceiptDatesByPoReference(records);
+  const recordsWithDates = records.map((record) => {
+    const purchaseDate = purchaseDates.get(normalizeMasterValue(record.poRef)) || null;
+    return {
+      ...record,
+      purchaseDate,
+      shelfLifeEndDate: getShelfLifeEndDate({ ...record, purchaseDate }),
+    };
+  });
+  return response.json({ success: true, data: { records: recordsWithDates, total, page, limit } });
+}
+
+export async function updateImportedInventoryHealthCondition(request, response) {
+  const record = await InventoryItem.findOne({
+    _id: request.params.id,
+    section: 'Control System',
+    importId: { $exists: true },
+  });
+  if (!record) throw httpError('Imported inventory record not found.', 404);
+
+  const role = request.user.role;
+  if (role === ROLES.SUPERVISOR) {
+    const section = normalizeMasterValue(request.user.section || request.user.department);
+    if (section !== normalizeMasterValue('Control System')) {
+      throw httpError('Only Control System Supervisors can update this inventory condition.', 403);
+    }
+  } else if (role === ROLES.ENGINEER) {
+    const references = await getControlSystemReferenceData();
+    const assignedSystems = getAssignedSystemNames(request.user, references);
+    if (!assignedSystems.some((system) => normalizeMasterValue(system) === normalizeMasterValue(record.system))) {
+      throw httpError('You are not assigned to this inventory System.', 403);
+    }
+    const assignedSubSystems = request.user.assignedSubSystems || [];
+    if (record.subsystem && assignedSubSystems.length
+      && !assignedSubSystems.some((subsystem) => normalizeMasterValue(subsystem) === normalizeMasterValue(record.subsystem))) {
+      throw httpError('You are not assigned to this inventory Subsystem.', 403);
+    }
+  } else if (role !== ROLES.ADMINISTRATIVE) {
+    throw httpError('You do not have permission to update this inventory condition.', 403);
+  }
+
+  const submittedStatus = request.body.healthConditionStatus.trim();
+  const normalizedStatus = normalizeMasterValue(submittedStatus);
+  const currentStatus = normalizeMasterValue(record.healthConditionStatus);
+  const status = normalizedStatus === currentStatus
+    ? record.healthConditionStatus
+    : normalizedStatus === 'bad'
+      ? 'Bad'
+      : (await HealthCondition.findOne({
+        normalizedName: normalizedStatus,
+        isActive: true,
+        approvalStatus: 'approved',
+      }).select('name').lean())?.name;
+  if (!status) {
+    throw httpError('Select Bad or an active approved Health Condition.', 400);
+  }
+
+  const previousStatus = currentStatus;
+  const nextStatus = normalizeMasterValue(status);
+  const isBad = nextStatus === 'bad';
+  if (previousStatus !== nextStatus) {
+    record.healthConditionStatus = status;
+    record.healthCondition = status;
+    record.healthConditionUpdatedAt = new Date();
+    record.healthConditionUpdatedBy = request.user._id;
+    await record.save();
+  }
+  if (isBad) {
+    const notifications = await notifyHealthConditionBad(record);
+    return response.json({
+      success: true,
+      message: previousStatus === 'bad' ? 'Health condition is already Bad; notification status was checked.' : 'Health condition updated to Bad.',
+      data: { inventoryItem: record, notifications },
+    });
+  }
+  if (previousStatus === 'bad') await clearHealthConditionBadNotification(record._id);
+  return response.json({
+    success: true,
+    message: previousStatus === nextStatus ? 'Health condition is unchanged.' : 'Health condition updated.',
+    data: { inventoryItem: record },
+  });
 }

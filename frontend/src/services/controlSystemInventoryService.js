@@ -40,6 +40,10 @@ export const controlSystemInventoryService = {
     const { data } = await api.get('/control-systems/inventory/records', { params: filters });
     return data.data;
   },
+  async updateHealthCondition(id, healthConditionStatus) {
+    const { data } = await api.patch(`/control-systems/inventory/records/${id}/health-condition`, { healthConditionStatus });
+    return data;
+  },
   async getHistory() {
     const { data } = await api.get('/control-systems/inventory/history');
     return data.data.imports;

@@ -260,10 +260,15 @@ export function getAssignedSystemNames(engineer, references) {
     .map(({ name }) => name))];
 }
 
-function isEngineerAuthorizedForSystem(engineer, system, references) {
+function engineerAssignmentIssue(engineer, system, subsystem, references) {
   const systemName = normalizeMasterValue(system.name);
-  return getAssignedSystemNames(engineer, references)
+  const hasSystemAssignment = getAssignedSystemNames(engineer, references)
     .some((assignedSystemName) => normalizeMasterValue(assignedSystemName) === systemName);
+  if (!hasSystemAssignment) return 'system';
+  if (!subsystem || !engineer.assignedSubSystems?.length) return '';
+  return engineer.assignedSubSystems.some((assignedSubsystem) => (
+    normalizeMasterValue(assignedSubsystem) === normalizeMasterValue(subsystem.name)
+  )) ? '' : 'subsystem';
 }
 
 function suggestSubsystemName(value, candidates) {
@@ -404,7 +409,9 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
     }
 
     if (rowValues['Health condition']) {
-      if (!references.healthConditions.length) {
+      if (normalizeMasterValue(rowValues['Health condition']) === 'bad') {
+        rowValues['Health condition'] = 'Bad';
+      } else if (!references.healthConditions.length) {
         addGlobalWarning(
           globalWarningsByCode,
           rowGlobalIssues,
@@ -451,11 +458,21 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
       } else if (!resolvedCustodian.isActive) {
         fieldErrors.push(`Engineer "${resolvedCustodian.userId}" is inactive and cannot be assigned as Custodian.`);
         resolvedCustodian = null;
-      } else if (resolvedSystem && !isEngineerAuthorizedForSystem(resolvedCustodian, resolvedSystem, references)) {
-        fieldErrors.push(`Engineer "${resolvedCustodian.userId}" is not assigned to System "${resolvedSystem.name}".`);
-        resolvedCustodian = null;
       } else {
-        rowValues.Custodian = resolvedCustodian.userId;
+        const assignedSubsystem = references.subsystemsBySystemId
+          .get(String(resolvedSystem?._id || resolvedSystem?.id))
+          ?.get(normalizeMasterValue(rowValues['Sub system']));
+        const assignmentIssue = resolvedSystem
+          ? engineerAssignmentIssue(resolvedCustodian, resolvedSystem, assignedSubsystem, references)
+          : '';
+        if (assignmentIssue) {
+          fieldErrors.push(assignmentIssue === 'subsystem'
+            ? `Engineer "${resolvedCustodian.userId}" is not assigned to Subsystem "${rowValues['Sub system']}" under System "${resolvedSystem.name}".`
+            : `Engineer "${resolvedCustodian.userId}" is not assigned to System "${resolvedSystem.name}".`);
+          resolvedCustodian = null;
+        } else {
+          rowValues.Custodian = resolvedCustodian.userId;
+        }
       }
     }
 
@@ -470,6 +487,7 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
       const field = mapHeaderToField(header, variant);
       if (field) record[field] = rowValues[header];
     }
+    record.healthCondition = record.healthConditionStatus || '';
     if (resolvedCustodian) {
       record.custodian = resolvedCustodian.userId;
       record.custodianUser = resolvedCustodian._id;
@@ -577,7 +595,7 @@ export async function getControlSystemReferenceData() {
       .select('system name')
       .lean(),
     User.find({ role: ROLES.ENGINEER })
-      .select('_id userId name isActive assignedSystems')
+      .select('_id userId name isActive assignedSystems assignedSubSystems')
       .lean(),
   ]);
   return createControlSystemReferences({ systems, subsystems, healthConditions, locations, engineers });

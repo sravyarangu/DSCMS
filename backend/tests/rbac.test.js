@@ -6,9 +6,15 @@ import { ROLES } from '../config/roles.js';
 test('role permission matrix follows distinct operational responsibilities', () => {
   assert.ok(roleHasPermission(ROLES.SUPERVISOR, 'receipt.create'));
   assert.ok(roleHasPermission(ROLES.SUPERVISOR, 'receipt.submit'));
+  assert.ok(roleHasPermission(ROLES.SUPERVISOR, 'inventory.condition.update'));
   assert.ok(!roleHasPermission(ROLES.ENGINEER, 'receipt.create'));
+  assert.ok(roleHasPermission(ROLES.ENGINEER, 'inventory.condition.update'));
+  assert.ok(roleHasPermission(ROLES.ADMINISTRATIVE, 'inventory.condition.update'));
   assert.ok(roleHasPermission(ROLES.ENGINEER, 'itemRequest.submit'));
-  assert.ok(!roleHasPermission(ROLES.ENGINEER, 'itemRequest.approve'));
+  assert.ok(roleHasPermission(ROLES.ENGINEER, 'itemRequest.approve'));
+  assert.ok(roleHasPermission(ROLES.ENGINEER, 'itemRequest.reject'));
+  assert.ok(roleHasPermission(ROLES.ENGINEER, 'itemRequest.return'));
+  assert.ok(!roleHasPermission(ROLES.ENGINEER, 'itemRequest.post'));
   assert.ok(roleHasPermission(ROLES.ADMINISTRATIVE, 'itemRequest.post'));
   assert.ok(!roleHasPermission(ROLES.SUPERVISOR, 'itemRequest.post'));
 });

@@ -4,7 +4,7 @@ import StockTransaction from '../models/StockTransaction.js';
 const spareOnly = { classification: 'spare_consumable' };
 
 export async function getDashboardSummary() {
-  const [inventory, approvals, reorder] = await Promise.all([
+  const [inventory, approvals, reorder, importedReorder] = await Promise.all([
     InventoryItem.aggregate([
       {
         $group: {
@@ -45,12 +45,24 @@ export async function getDashboardSummary() {
       },
       { $count: 'reorderAlerts' },
     ]),
+    InventoryItem.aggregate([
+      {
+        $match: {
+          section: 'Control System',
+          importId: { $exists: true },
+          spareQty: { $type: 'number' },
+          minimumSpareQty: { $type: 'number' },
+        },
+      },
+      { $match: { $expr: { $lte: ['$spareQty', '$minimumSpareQty'] } } },
+      { $count: 'reorderAlerts' },
+    ]),
   ]);
   return {
     totalInventoryItems: inventory[0]?.totalInventoryItems || 0,
     availableStock: inventory[0]?.availableStock || 0,
     pendingApprovals: approvals[0]?.pendingApprovals || 0,
-    reorderAlerts: reorder[0]?.reorderAlerts || 0,
+    reorderAlerts: (reorder[0]?.reorderAlerts || 0) + (importedReorder[0]?.reorderAlerts || 0),
   };
 }
 

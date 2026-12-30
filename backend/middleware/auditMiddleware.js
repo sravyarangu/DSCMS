@@ -1,5 +1,6 @@
 import AuditLog from '../models/AuditLog.js';
 import ConsumableIssue from '../models/ConsumableIssue.js';
+import Currency from '../models/Currency.js';
 import Equipment from '../models/Equipment.js';
 import EquipmentIssue from '../models/EquipmentIssue.js';
 import InventoryItem from '../models/InventoryItem.js';
@@ -16,6 +17,7 @@ import User from '../models/User.js';
 
 const AUDITED_MODELS = {
   consumableIssue: ConsumableIssue,
+  'currency-master': Currency,
   equipment: Equipment,
   equipmentIssue: EquipmentIssue,
   inventory: InventoryItem,

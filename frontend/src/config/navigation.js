@@ -46,6 +46,7 @@ export const MAIN_NAVIGATION = [
       { label: 'Items', path: '/generics/items', permission: 'generics.view' },
       { label: 'Area', path: '/generics/area', permission: 'generics.view' },
       { label: 'System / Inventory Masters', path: '/generics/system', permission: 'users.manage' },
+      { label: 'Country & Currency Master', path: '/generics/country-currency', permission: 'users.manage' },
       { label: 'Location / Tags', path: '/generics/location-tags', permission: 'generics.view' },
       { label: 'Vendors', path: '/generics/vendors', permission: 'generics.view' },
       { label: 'Access Control', path: '/generics/access-control', permission: 'users.manage' },

@@ -6,6 +6,7 @@ import SystemMaster from '../models/SystemMaster.js';
 import Permission from '../models/Permission.js';
 import Role from '../models/Role.js';
 import User from '../models/User.js';
+import ItemIssueRequest from '../models/ItemIssueRequest.js';
 import { getPublicUser } from '../services/authService.js';
 import { reserveSequenceRange } from '../services/counterService.js';
 import { normalizeMasterValue } from '../utils/normalizeMasterValue.js';
@@ -222,6 +223,11 @@ export async function updateUser(request, response) {
 
   const body = request.body;
   const { role, isActive } = body;
+  if (user.role === ROLES.ENGINEER
+    && (isActive === false || role !== undefined && role !== ROLES.ENGINEER)
+    && await ItemIssueRequest.exists({ approvedBy: user._id, status: 'Pending Approval' })) {
+    throw httpError('This Engineer is the assigned Custodian on pending Item Requests. Resolve those requests before deactivating or changing the role.', 409);
+  }
   if (user.id === request.user.id
     && (role !== undefined && role !== user.role || isActive !== undefined && isActive !== user.isActive)) {
     throw httpError('Administrators cannot change their own role or account status.', 409);

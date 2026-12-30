@@ -47,6 +47,7 @@ export default function PurchaseOrder() {
   const [records, setRecords] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
   const [selectedId, setSelectedId] = useState('');
+  const [legacyCurrency, setLegacyCurrency] = useState(null);
   const [attachment, setAttachment] = useState(null);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -80,6 +81,7 @@ export default function PurchaseOrder() {
   function clearForm(clearSearch = false) {
     setForm(EMPTY_FORM);
     setSelectedId('');
+    setLegacyCurrency(null);
     setAttachment(null);
     setError('');
     setMessage('');
@@ -178,11 +180,19 @@ export default function PurchaseOrder() {
   }
 
   function setFormFromRecord(record) {
+    const currencyId = record.currency?._id || '';
+    const currencyIsSelectable = options.currencies.some(({ id }) => id === currencyId);
+    setLegacyCurrency(!currencyIsSelectable && record.currency?._id ? {
+      id: currencyId,
+      countryName: record.currency.countryName || '',
+      code: record.currency.code || '',
+      name: record.currency.name || '',
+    } : null);
     setForm({
       poNumber: record.poNumber || '',
       itemDescription: record.itemDescription || '',
       vendorId: record.vendor?._id || '',
-      currencyId: record.currency?._id || '',
+      currencyId,
       indenterId: record.indenter?._id || '',
       status: record.status || 'Active',
       poDate: toDateInput(record.poDate),
@@ -239,6 +249,10 @@ export default function PurchaseOrder() {
   }
 
   const noMasterRecords = !loading && (!options.vendors.length || !options.currencies.length || !options.indenters.length);
+  const currencyOptions = [
+    ...options.currencies,
+    ...(selectedId && legacyCurrency ? [legacyCurrency] : []),
+  ];
 
   if (loading && !records.length) return <Loading label="Loading purchase orders…" />;
 
@@ -278,7 +292,12 @@ export default function PurchaseOrder() {
           </div>
           <div className="field">
             <label htmlFor="currencyId">Currency Code <span aria-hidden="true">*</span></label>
-            <SearchableSelect id="currencyId" value={form.currencyId} options={options.currencies.map((currency) => ({ id: currency.id, label: `${currency.code} — ${currency.name}` }))} onChange={(value) => updateForm('currencyId', value)} placeholder="Search currency code or name" disabled={!canModify || !options.currencies.length} required />
+            <SearchableSelect id="currencyId" value={form.currencyId} options={currencyOptions.map((currency) => ({
+              id: currency.id,
+              label: currency.countryName
+                ? `${currency.countryName} - ${currency.code} (${currency.name})`
+                : `${currency.code} — ${currency.name}${selectedId && currency.id === legacyCurrency?.id ? ' (existing Purchase Order)' : ''}`,
+            }))} onChange={(value) => updateForm('currencyId', value)} placeholder="Search country, currency code or name" disabled={!canModify || !currencyOptions.length} required />
           </div>
           <div className="field">
             <label htmlFor="indenterId">Indenter <span aria-hidden="true">*</span></label>
@@ -354,7 +373,11 @@ export default function PurchaseOrder() {
                       <td>{record.poNumber}</td>
                       <td className="records-table__description">{record.itemDescription}</td>
                       <td>{record.vendor?.vendorCode} — {record.vendor?.vendorName}</td>
-                      <td>{record.currency?.code}</td>
+                      <td>{record.currency?.countryName
+                        ? `${record.currency.countryName} - ${record.currency.code} (${record.currency.name})`
+                        : record.currency?.code
+                          ? `${record.currency.code} — ${record.currency.name || 'Legacy currency'}`
+                          : '—'}</td>
                       <td>{record.indenter?.userId} — {record.indenter?.name}</td>
                       <td>{formatDate(record.poDate)}</td>
                       <td>{formatDate(record.deliveryDate)}</td>

@@ -49,4 +49,44 @@ export const masterDataService = {
     const { data } = await api.post(`/master-data/health-conditions/${id}/approve`);
     return data.data.condition;
   },
+  async listCurrencies(filters) {
+    const { data } = await api.get('/master-data/currencies', { params: filters });
+    return data.data;
+  },
+  async createCurrency(record) {
+    const { data } = await api.post('/master-data/currencies', record);
+    return data.data.currency;
+  },
+  async updateCurrency(id, changes) {
+    const { data } = await api.patch(`/master-data/currencies/${id}`, changes);
+    return data.data.currency;
+  },
+  async approveCurrency(id) {
+    const { data } = await api.post(`/master-data/currencies/${id}/approve`);
+    return data.data.currency;
+  },
+  async downloadCurrencyImportTemplate() {
+    const { data } = await api.get('/master-data/currencies/import-template', { responseType: 'blob' });
+    return data;
+  },
+  async previewCurrencyImport(file) {
+    const form = new FormData();
+    form.append('file', file);
+    const { data } = await api.post('/master-data/currencies/import/preview', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data.data.records;
+  },
+  async importCurrencies(file) {
+    const form = new FormData();
+    form.append('file', file);
+    const { data } = await api.post('/master-data/currencies/import', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+  },
+  async deleteCurrency(id) {
+    const { data } = await api.delete(`/master-data/currencies/${id}`);
+    return data;
+  },
 };

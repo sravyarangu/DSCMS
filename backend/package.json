@@ -14,6 +14,7 @@
     "migrate-users": "node scripts/migrateLegacyUsers.js",
     "seed-dev-users": "node scripts/seedDevelopmentUsers.js",
     "seed-control-system-masters": "node scripts/seedControlSystemMasters.js",
+    "migrate-currency-master": "node scripts/migrateCurrencyMaster.js",
     "test": "node --test"
   },
   "dependencies": {

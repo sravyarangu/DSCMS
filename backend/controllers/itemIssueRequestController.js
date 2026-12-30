@@ -9,6 +9,14 @@ import {
   submitItemIssueRequest,
   updateItemIssueRequest,
 } from '../services/itemIssueRequestService.js';
+import { notifyItemRequestDecision, notifyItemRequestSubmitted } from '../services/notificationService.js';
+
+function notificationStatus(result) {
+  if (!result.notified) return ' No active recipients were found; notices were not sent.';
+  if (result.emailNotConfigured) return ' In-app notice saved; email is not configured.';
+  if (result.emailFailed) return ` In-app notice saved; email failed for ${result.emailFailed} recipient(s).`;
+  return ' In-app and email notices sent.';
+}
 
 export async function options(request, response) {
   const data = await getItemIssueOptions(request.user);
@@ -37,22 +45,26 @@ export async function update(request, response) {
 
 export async function submit(request, response) {
   await submitItemIssueRequest(request.params.id, request.user._id, request.user.role);
-  return response.json({ success: true, message: 'Item request submitted for approval.' });
+  const notices = await notifyItemRequestSubmitted(request.params.id);
+  return response.json({ success: true, message: `Item request submitted to its Custodian.${notificationStatus(notices)}` });
 }
 
 export async function approve(request, response) {
   await decideItemIssueRequest(request.params.id, request.user._id, 'approved', request.body.comments || '');
-  return response.json({ success: true, message: 'Item request approved.' });
+  const notices = await notifyItemRequestDecision(request.params.id, 'approved');
+  return response.json({ success: true, message: `Item request approved.${notificationStatus(notices)}` });
 }
 
 export async function reject(request, response) {
   await decideItemIssueRequest(request.params.id, request.user._id, 'rejected', request.body.comments || '');
-  return response.json({ success: true, message: 'Item request rejected.' });
+  const notices = await notifyItemRequestDecision(request.params.id, 'rejected');
+  return response.json({ success: true, message: `Item request rejected.${notificationStatus(notices)}` });
 }
 
 export async function returnForCorrection(request, response) {
   await returnItemIssueRequest(request.params.id, request.user._id, request.body.comments || '');
-  return response.json({ success: true, message: 'Item request returned for correction.' });
+  const notices = await notifyItemRequestDecision(request.params.id, 'returned for correction');
+  return response.json({ success: true, message: `Item request returned for correction.${notificationStatus(notices)}` });
 }
 
 export async function post(request, response) {
