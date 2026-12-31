@@ -2,9 +2,9 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import EmptyState from '../common/EmptyState.jsx';
 import { formatNumber } from '../../utils/formatters.js';
 
-const COLORS = ['#0789c9', '#f47721', '#39a5d8', '#f69b58', '#1672a5', '#f8bb8e', '#75bddc'];
+const COLORS = ['#194f73', '#287297', '#438aa9', '#68a1b8', '#8db9c9', '#466986', '#b0cbd5'];
 
-export default function InventoryPieChart({ entries = [], title, hint }) {
+export default function InventoryPieChart({ entries = [], title, hint, centerValue }) {
   const chartEntries = entries.filter((entry) => entry.itemCount > 0);
   return (
     <section className="panel chart-panel">
@@ -24,6 +24,7 @@ export default function InventoryPieChart({ entries = [], title, hint }) {
                 <Tooltip formatter={(value, name) => [formatNumber(value), name]} />
               </PieChart>
             </ResponsiveContainer>
+            {centerValue !== undefined && <div className="chart-center"><strong>{formatNumber(centerValue)}</strong><span>Total items</span></div>}
           </div>
           <ul className="chart-legend">
             {chartEntries.map((entry, index) => (

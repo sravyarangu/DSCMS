@@ -33,7 +33,8 @@ export const INVENTORY_HEADERS = Object.freeze({
 
 const TEXT_IDENTIFIER_HEADERS = new Set(['Tag No', 'Sr. No', 'PO Ref', 'Serial No']);
 const MAX_ROWS = 5000;
-const MAX_COLUMNS = 23;
+const MAX_COLUMNS = 32;
+const MAX_CUSTOM_HEADERS = 9;
 const MAX_UNCOMPRESSED_BYTES = 40 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 256;
 
@@ -260,17 +261,6 @@ export function getAssignedSystemNames(engineer, references) {
     .map(({ name }) => name))];
 }
 
-function engineerAssignmentIssue(engineer, system, subsystem, references) {
-  const systemName = normalizeMasterValue(system.name);
-  const hasSystemAssignment = getAssignedSystemNames(engineer, references)
-    .some((assignedSystemName) => normalizeMasterValue(assignedSystemName) === systemName);
-  if (!hasSystemAssignment) return 'system';
-  if (!subsystem || !engineer.assignedSubSystems?.length) return '';
-  return engineer.assignedSubSystems.some((assignedSubsystem) => (
-    normalizeMasterValue(assignedSubsystem) === normalizeMasterValue(subsystem.name)
-  )) ? '' : 'subsystem';
-}
-
 function suggestSubsystemName(value, candidates) {
   const normalizedValue = normalizeMasterValue(value);
   if (!normalizedValue) return undefined;
@@ -309,10 +299,28 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
     headers.push(typeof header === 'string' ? header.trim() : '');
   }
   while (headers.length && !headers[headers.length - 1]) headers.pop();
-  const variant = Object.entries(INVENTORY_HEADERS)
-    .find(([, expectedHeaders]) => expectedHeaders.length === headers.length
-      && expectedHeaders.every((expected, index) => headers[index] === expected))?.[0];
-  if (!variant) throw badRequest('Column names or order do not match the approved Control Systems template.');
+  const knownHeaders = new Set(Object.values(INVENTORY_HEADERS).flat().map((header) => header.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase()));
+  const firstCustomIndex = headers.findIndex((header) => !knownHeaders.has(header.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase()));
+  const standardHeaders = firstCustomIndex < 0 ? headers : headers.slice(0, firstCustomIndex);
+  const customHeaders = firstCustomIndex < 0 ? [] : headers.slice(firstCustomIndex);
+  const variant = standardHeaders.includes('Qty') ? 'sectionIII' : 'standard';
+  const expectedHeaders = INVENTORY_HEADERS[variant];
+  const canonicalSubset = expectedHeaders.filter((header) => standardHeaders.includes(header));
+  const requiredHeaders = ['System', 'Item Name', 'Custodian', ...(variant === 'sectionIII' ? ['Qty'] : [])];
+  if (!standardHeaders.length || canonicalSubset.length !== standardHeaders.length
+    || canonicalSubset.some((header, index) => header !== standardHeaders[index])
+    || requiredHeaders.some((header) => !standardHeaders.includes(header))) {
+    throw badRequest('Column names or order do not match the approved template. Keep all mandatory headings and preserve the order of any optional standard headings included.');
+  }
+  if (customHeaders.length > MAX_CUSTOM_HEADERS) throw badRequest(`The workbook cannot contain more than ${MAX_CUSTOM_HEADERS} custom headings.`);
+  const seenCustomHeaders = new Set();
+  for (const header of customHeaders) {
+    const normalized = header.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+    if (!header || header.length > 60 || knownHeaders.has(normalized) || seenCustomHeaders.has(normalized)) {
+      throw badRequest('Additional column headings must be non-empty, unique, no longer than 60 characters, and different from standard inventory headings.');
+    }
+    seenCustomHeaders.add(normalized);
+  }
 
   const normalizedRows = [];
   const errors = [];
@@ -368,6 +376,7 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
       }
     }
 
+    let resolvedSubsystem = null;
     if (rowValues['Sub system'] && resolvedSystem) {
       const systemId = String(resolvedSystem._id || resolvedSystem.id);
       if (!references.subsystemSystemsConfigured.has(systemId)) {
@@ -381,8 +390,8 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
         );
       } else {
         const subsystemMap = references.subsystemsBySystemId.get(systemId);
-        const subsystem = subsystemMap?.get(normalizeMasterValue(rowValues['Sub system']));
-        if (!subsystem) {
+        resolvedSubsystem = subsystemMap?.get(normalizeMasterValue(rowValues['Sub system']));
+        if (!resolvedSubsystem) {
           const approvedNames = [...(subsystemMap?.values() || [])]
             .map(({ name }) => name)
             .sort((left, right) => left.localeCompare(right));
@@ -396,7 +405,7 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
             + (expectedNames ? ` Approved Sub System values: ${expectedNames}.` : ''),
           );
         } else {
-          rowValues['Sub system'] = subsystem.name;
+          rowValues['Sub system'] = resolvedSubsystem.name;
         }
       }
     }
@@ -459,20 +468,7 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
         fieldErrors.push(`Engineer "${resolvedCustodian.userId}" is inactive and cannot be assigned as Custodian.`);
         resolvedCustodian = null;
       } else {
-        const assignedSubsystem = references.subsystemsBySystemId
-          .get(String(resolvedSystem?._id || resolvedSystem?.id))
-          ?.get(normalizeMasterValue(rowValues['Sub system']));
-        const assignmentIssue = resolvedSystem
-          ? engineerAssignmentIssue(resolvedCustodian, resolvedSystem, assignedSubsystem, references)
-          : '';
-        if (assignmentIssue) {
-          fieldErrors.push(assignmentIssue === 'subsystem'
-            ? `Engineer "${resolvedCustodian.userId}" is not assigned to Subsystem "${rowValues['Sub system']}" under System "${resolvedSystem.name}".`
-            : `Engineer "${resolvedCustodian.userId}" is not assigned to System "${resolvedSystem.name}".`);
-          resolvedCustodian = null;
-        } else {
-          rowValues.Custodian = resolvedCustodian.userId;
-        }
+        rowValues.Custodian = resolvedCustodian.userId;
       }
     }
 
@@ -486,6 +482,9 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
     for (const header of headers) {
       const field = mapHeaderToField(header, variant);
       if (field) record[field] = rowValues[header];
+    }
+    if (customHeaders.length) {
+      record.customFields = Object.fromEntries(customHeaders.map((header) => [header, rowValues[header]]));
     }
     record.healthCondition = record.healthConditionStatus || '';
     if (resolvedCustodian) {
@@ -514,9 +513,9 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
         record.qty = Number(rowValues.Qty);
       }
     }
-    const fingerprintValues = variant === 'sectionIII' && record.qty !== undefined
-      ? { ...rowValues, Qty: String(record.qty) }
-      : rowValues;
+    const fingerprintValues = Object.fromEntries([...INVENTORY_HEADERS[variant], ...customHeaders]
+      .map((header) => [header, rowValues[header] ?? '']));
+    if (variant === 'sectionIII' && record.qty !== undefined) fingerprintValues.Qty = String(record.qty);
     const fingerprint = hashRecord(fingerprintValues, variant);
     if (seenFingerprints.has(fingerprint)) fieldErrors.push('This is an exact duplicate row in the uploaded file.');
     seenFingerprints.add(fingerprint);
@@ -533,7 +532,14 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
       globalIssues: [...new Set(rowGlobalIssues)],
       errors: fieldErrors,
     };
-    normalizedRows.push({ record, previewRow, fingerprint });
+    const assignment = resolvedCustodian && resolvedSystem ? {
+      engineerId: resolvedCustodian._id,
+      userId: resolvedCustodian.userId,
+      systemId: resolvedSystem._id || resolvedSystem.id,
+      systemName: resolvedSystem.name,
+      subsystemName: resolvedSubsystem?.name || '',
+    } : null;
+    normalizedRows.push({ record, previewRow, fingerprint, assignment });
     if (fieldErrors.length) errors.push({ rowNumber, messages: [...new Set(fieldErrors)] });
   }
 
@@ -553,28 +559,70 @@ export async function parseInventoryWorkbook(buffer, references, { defaultCustod
   };
 }
 
-export async function createInventoryTemplate(variant) {
+export async function createInventoryTemplate(variant, requestedCustomHeaders = [], requestedExcludedHeaders = []) {
   const headers = INVENTORY_HEADERS[variant];
   if (!headers) throw badRequest('Select a supported Excel template variant.');
+  if (!Array.isArray(requestedCustomHeaders) || requestedCustomHeaders.length > MAX_CUSTOM_HEADERS) {
+    throw badRequest(`Add no more than ${MAX_CUSTOM_HEADERS} custom headings.`);
+  }
+  if (!Array.isArray(requestedExcludedHeaders)) throw badRequest('Excluded standard headings must be submitted as an array.');
+  const requiredHeaders = ['System', 'Item Name', 'Custodian', ...(variant === 'sectionIII' ? ['Qty'] : [])];
+  const excludedKeys = requestedExcludedHeaders.map((header) => typeof header === 'string' ? header.trim().toLocaleLowerCase() : '');
+  if (new Set(excludedKeys).size !== excludedKeys.length
+    || requestedExcludedHeaders.some((header) => !headers.includes(header) || requiredHeaders.includes(header))) {
+    throw badRequest('Only optional standard columns can be removed from the template. Mandatory or unknown headings cannot be removed.');
+  }
+  const excludedSet = new Set(requestedExcludedHeaders);
+  const selectedHeaders = headers.filter((header) => !excludedSet.has(header));
+  if (selectedHeaders.length + requestedCustomHeaders.length > MAX_COLUMNS) throw badRequest(`The resulting workbook cannot exceed ${MAX_COLUMNS} columns.`);
+  const customHeaders = requestedCustomHeaders.map((header) => typeof header === 'string' ? header.normalize('NFKC').trim().replace(/\s+/g, ' ') : '');
+  const standardKeys = new Set(Object.values(INVENTORY_HEADERS).flat().map((header) => header.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase()));
+  const customKeys = customHeaders.map((header) => header.toLocaleLowerCase());
+  if (customHeaders.some((header) => !header || header.length > 60 || standardKeys.has(header.toLocaleLowerCase()))
+    || new Set(customKeys).size !== customKeys.length) {
+    throw badRequest('Additional column headings must be non-empty, unique, no longer than 60 characters, and different from standard inventory headings.');
+  }
+  const allHeaders = [...selectedHeaders, ...customHeaders];
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'DSCMS';
   const worksheet = workbook.addWorksheet('Control Systems Inventory');
-  worksheet.addRow(headers);
+  worksheet.addRow(allHeaders);
   worksheet.views = [{ state: 'frozen', ySplit: 1 }];
-  worksheet.autoFilter = { from: 'A1', to: `${String.fromCharCode(64 + headers.length)}1` };
+  worksheet.autoFilter = { from: 'A1', to: `${worksheet.getColumn(allHeaders.length).letter}1` };
   const headerRow = worksheet.getRow(1);
   headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF173B5B' } };
-  headers.forEach((header, index) => {
+  headerRow.alignment = { vertical: 'middle', wrapText: true };
+  headerRow.height = 30;
+  allHeaders.forEach((header, index) => {
     const column = worksheet.getColumn(index + 1);
     column.width = Math.max(14, Math.min(28, header.length + 4));
     if (TEXT_IDENTIFIER_HEADERS.has(header)) column.numFmt = '@';
+    const required = ['System', 'Item Name', 'Custodian'].includes(header)
+      || (variant === 'sectionIII' && header === 'Qty');
+    const note = required
+      ? 'MANDATORY. ' + (header === 'Custodian'
+        ? 'Enter the active Engineer User ID assigned to this System and Sub system. You may leave this blank and assign an eligible Engineer during preview.'
+        : header === 'Qty'
+          ? 'Enter a non-negative number.'
+          : 'This value is required for every inventory row.')
+      : customHeaders.includes(header)
+        ? 'OPTIONAL CUSTOM FIELD. Added by an administrator for local reporting or tracking. Values are retained with the imported inventory record.'
+        : 'OPTIONAL. Leave blank when the value is not available. Keep the approved column heading and order unchanged.';
+    headerRow.getCell(index + 1).note = { texts: [{ text: note }], author: 'DSCMS' };
   });
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
 export function getInventoryHeaders(variant) {
   return INVENTORY_HEADERS[variant];
+}
+
+export function getInventoryTemplateOptions() {
+  return Object.fromEntries(Object.entries(INVENTORY_HEADERS).map(([variant, headers]) => [variant, {
+    headers,
+    mandatoryHeaders: ['System', 'Item Name', 'Custodian', ...(variant === 'sectionIII' ? ['Qty'] : [])],
+  }]));
 }
 
 export async function getControlSystemReferenceData() {

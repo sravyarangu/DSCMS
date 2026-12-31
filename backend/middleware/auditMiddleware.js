@@ -1,4 +1,5 @@
 import AuditLog from '../models/AuditLog.js';
+import Area from '../models/Area.js';
 import ConsumableIssue from '../models/ConsumableIssue.js';
 import Currency from '../models/Currency.js';
 import Equipment from '../models/Equipment.js';
@@ -9,13 +10,17 @@ import HealthCondition from '../models/HealthCondition.js';
 import SubsystemMaster from '../models/SubsystemMaster.js';
 import SystemMaster from '../models/SystemMaster.js';
 import Item from '../models/Item.js';
+import ItemCategory from '../models/ItemCategory.js';
 import ItemIssueRequest from '../models/ItemIssueRequest.js';
+import ItemSubcategory from '../models/ItemSubcategory.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
 import Receipt from '../models/Receipt.js';
+import StorageLocation from '../models/StorageLocation.js';
 import Role from '../models/Role.js';
 import User from '../models/User.js';
 
 const AUDITED_MODELS = {
+  'generic-master': null,
   consumableIssue: ConsumableIssue,
   'currency-master': Currency,
   equipment: Equipment,
@@ -31,6 +36,7 @@ const AUDITED_MODELS = {
   receipt: Receipt,
   'access-control': User,
 };
+const GENERIC_MODELS = { 'main-categories': ItemCategory, subcategories: ItemSubcategory, items: Item, areas: Area, systems: SystemMaster, locations: StorageLocation };
 
 function safeValues(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value ?? null;
@@ -81,9 +87,10 @@ export function auditRequest(module) {
 
     let previousValues = null;
     const recordId = request.path.match(/\/([a-f\d]{24})(?:\/|$)/i)?.[1];
-    if (['PUT', 'PATCH', 'DELETE'].includes(request.method) && recordId && AUDITED_MODELS[module]) {
+    const auditedModel = module === 'generic-master' ? GENERIC_MODELS[request.params?.type] : AUDITED_MODELS[module];
+    if (['PUT', 'PATCH', 'DELETE'].includes(request.method) && recordId && auditedModel) {
       try {
-        previousValues = await AUDITED_MODELS[module].findById(recordId).select('-attachment.data -passwordHash').lean();
+        previousValues = await auditedModel.findById(recordId).select('-attachment.data -itemImage.data -passwordHash').lean();
       } catch (error) {
         return next(error);
       }

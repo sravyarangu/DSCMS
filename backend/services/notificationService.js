@@ -50,7 +50,16 @@ export async function createInventoryAlertNotification(recipient, notification) 
     dedupeKey: notification.dedupeKey,
   });
   if (record?.isActive) {
-    if (record.emailStatus !== 'not_configured' || !isEmailConfigured()) return;
+    const messageChanged = record.title !== notification.title
+      || record.message !== notification.message
+      || record.link !== notification.link;
+    if (messageChanged) {
+      record.title = notification.title;
+      record.message = notification.message;
+      record.link = notification.link;
+      await record.save();
+    }
+    if (!isEmailConfigured() || (record.emailStatus === 'sent' && !messageChanged)) return;
     record.emailStatus = 'pending';
     record.emailError = '';
     await record.save();
@@ -201,4 +210,13 @@ export async function markNotificationRead(id, userId) {
     throw error;
   }
   return notification;
+}
+
+export async function markAllNotificationsRead(userId) {
+  const readAt = new Date();
+  const result = await Notification.updateMany(
+    { recipient: userId, isActive: true, readAt: null },
+    { $set: { readAt } },
+  );
+  return { updatedCount: result.modifiedCount || 0, readAt };
 }

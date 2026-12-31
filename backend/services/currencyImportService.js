@@ -1,5 +1,6 @@
 import { normalizeMasterDisplay, normalizeMasterValue } from '../utils/normalizeMasterValue.js';
 import { isIso4217CurrencyCode } from '../utils/iso4217.js';
+import ExcelJS from 'exceljs';
 
 const IMPORT_HEADERS = [
   'Country Name',
@@ -71,6 +72,48 @@ export function parseCurrencyCsv(buffer) {
       },
     };
   });
+}
+
+export async function parseCurrencyWorkbook(buffer) {
+  const workbook = new ExcelJS.Workbook();
+  try { await workbook.xlsx.load(buffer); } catch { throw Object.assign(new Error('Currency workbook is invalid or could not be read.'), { status: 400 }); }
+  if (workbook.worksheets.length !== 1) throw Object.assign(new Error('Currency workbook must contain exactly one worksheet.'), { status: 400 });
+  const worksheet = workbook.worksheets[0];
+  const headers = worksheet.getRow(1).values.slice(1).map((value) => String(value || '').trim());
+  if (headers.length !== IMPORT_HEADERS.length || !IMPORT_HEADERS.every((header, index) => headers[index] === header)) {
+    throw Object.assign(new Error(`Currency workbook columns must be in this order: ${IMPORT_HEADERS.join(', ')}.`), { status: 400 });
+  }
+  if (worksheet.rowCount > 1001) throw Object.assign(new Error('Currency workbook cannot contain more than 1,000 data rows.'), { status: 400 });
+  const rows = [];
+  for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
+    const cells = IMPORT_HEADERS.map((_, index) => worksheet.getRow(rowNumber).getCell(index + 1).text || '');
+    if (!cells.some((cell) => String(cell).trim())) continue;
+    rows.push({ rowNumber, record: { countryName: cells[0], code: cells[1], name: cells[2], symbol: cells[3] } });
+  }
+  return rows;
+}
+
+export async function parseCurrencyUpload(file) {
+  return /\.xlsx$/i.test(file.originalname) ? parseCurrencyWorkbook(file.buffer) : parseCurrencyCsv(file.buffer);
+}
+
+export async function createCurrencyImportTemplate() {
+  const workbook = new ExcelJS.Workbook();
+  const worksheet = workbook.addWorksheet('Country Currency');
+  worksheet.addRow(IMPORT_HEADERS);
+  worksheet.views = [{ state: 'frozen', ySplit: 1 }];
+  worksheet.autoFilter = { from: 'A1', to: 'D1' };
+  worksheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  worksheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF173B5B' } };
+  [24, 28, 26, 20].forEach((width, index) => { worksheet.getColumn(index + 1).width = width; });
+  const guidance = [
+    'MANDATORY. Enter the official country name.',
+    'MANDATORY. Enter the ISO 4217 three-letter code, such as INR or USD.',
+    'MANDATORY. Enter the currency name used for this country.',
+    'MANDATORY. Enter the currency symbol. The import validates the ISO code and rejects duplicate country-code pairs.',
+  ];
+  guidance.forEach((text, index) => { worksheet.getCell(1, index + 1).note = { texts: [{ text }], author: 'DSCMS' }; });
+  return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
 export function normalizeCurrencyInput(input) {

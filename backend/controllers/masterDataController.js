@@ -1,12 +1,17 @@
 import mongoose from 'mongoose';
+import Vendor from '../models/Vendor.js';
 import Currency from '../models/Currency.js';
 import HealthCondition from '../models/HealthCondition.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
+import InventoryItem from '../models/InventoryItem.js';
+import ItemIssueRequest from '../models/ItemIssueRequest.js';
 import SubsystemMaster from '../models/SubsystemMaster.js';
 import SystemMaster from '../models/SystemMaster.js';
+import StorageLocation from '../models/StorageLocation.js';
 import { normalizeMasterDisplay, normalizeMasterValue } from '../utils/normalizeMasterValue.js';
-import { normalizeCurrencyInput, parseCurrencyCsv } from '../services/currencyImportService.js';
+import { createCurrencyImportTemplate, normalizeCurrencyInput, parseCurrencyUpload } from '../services/currencyImportService.js';
 import { runMongoTransaction } from '../utils/runMongoTransaction.js';
+import { createVendorImportTemplate, parseVendorWorkbook } from '../services/vendorImportService.js';
 
 function httpError(message, status) {
   return Object.assign(new Error(message), { status });
@@ -18,6 +23,14 @@ function normalizeName(value, label) {
   if (!name) throw httpError(`${label} is required.`, 400);
   if (name.length > 120) throw httpError(`${label} cannot exceed 120 characters.`, 400);
   return { name, normalizedName: normalizeMasterValue(name) };
+}
+
+function optionalMasterText(value, label, max = 120) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw httpError(`${label} must be text.`, 400);
+  const normalized = value.trim();
+  if (normalized.length > max) throw httpError(`${label} cannot exceed ${max} characters.`, 400);
+  return normalized;
 }
 
 function validateActiveFlag(value) {
@@ -50,9 +63,21 @@ export async function listSystems(request, response) {
 export async function createSystem(request, response) {
   const { name, normalizedName } = normalizeName(request.body.name, 'System name');
   if (await SystemMaster.exists({ normalizedName })) throw httpError('A System with that name already exists.', 409);
+  const requestedCode = optionalMasterText(request.body.systemCode, 'System / Facility code', 40);
+  const systemCode = requestedCode || undefined;
+  if (systemCode && await SystemMaster.exists({ systemCode })) throw httpError('A System / Facility with that code already exists.', 409);
   try {
+    const requestedRegTime = request.body.regTime ? new Date(request.body.regTime) : new Date();
+    if (Number.isNaN(requestedRegTime.getTime())) throw httpError('Registration time must be a valid date.', 400);
     const [system] = await SystemMaster.create([{
       name,
+      description: optionalMasterText(request.body.description, 'Description', 240) || name,
+      systemCode: systemCode?.toUpperCase(),
+      systemCategory: optionalMasterText(request.body.systemCategory, 'System / facility category', 120) || '',
+      userId: optionalMasterText(request.body.userId, 'User ID', 80) || request.user.userId,
+      stageId: optionalMasterText(request.body.stageId, 'Stage ID', 80) || '',
+      regStatus: optionalMasterText(request.body.regStatus, 'Registration status', 80) || '',
+      regTime: requestedRegTime,
       normalizedName,
       createdBy: request.user._id,
       updatedBy: request.user._id,
@@ -80,6 +105,22 @@ export async function updateSystem(request, response) {
     }
   }
   if (request.body.isActive !== undefined) system.isActive = request.body.isActive;
+  if (request.body.systemCode !== undefined) {
+    const systemCode = (optionalMasterText(request.body.systemCode, 'System / Facility code', 40) || '').toUpperCase();
+    if (systemCode && await SystemMaster.exists({ _id: { $ne: system._id }, systemCode })) throw httpError('A System / Facility with that code already exists.', 409);
+    if (system.systemCode && system.systemCode !== systemCode && await StorageLocation.exists({ systemCode: system.systemCode })) {
+      throw httpError('This System code is used by Location / Tag records. Update those records before changing the code.', 409);
+    }
+    system.systemCode = systemCode || undefined;
+  }
+  for (const key of ['description', 'systemCategory', 'stageId', 'userId', 'regStatus']) {
+    if (request.body[key] !== undefined) system[key] = optionalMasterText(request.body[key], key, key === 'description' ? 240 : 120);
+  }
+  if (request.body.regTime !== undefined) {
+    const regTime = request.body.regTime ? new Date(request.body.regTime) : undefined;
+    if (regTime && Number.isNaN(regTime.getTime())) throw httpError('Registration time must be a valid date.', 400);
+    system.regTime = regTime;
+  }
   if (nameChanged) {
     system.approvalStatus = 'pending';
     system.approvedBy = undefined;
@@ -195,6 +236,16 @@ export async function approveSubsystem(request, response) {
   await subsystem.save();
   await subsystem.populate('system', 'name isActive approvalStatus');
   return response.json({ success: true, data: { subsystem: withoutNormalizedName(subsystem) } });
+}
+
+export async function deleteSubsystem(request, response) {
+  const subsystem = await SubsystemMaster.findById(request.params.id).populate('system', 'name');
+  if (!subsystem) throw httpError('Subsystem not found.', 404);
+  const inUse = await InventoryItem.exists({ system: subsystem.system?.name, subsystem: subsystem.name })
+    || await ItemIssueRequest.exists({ system: subsystem.system?.name, subsystem: subsystem.name });
+  if (inUse) throw httpError('This Subsystem is referenced by inventory or item requests and cannot be deleted.', 409);
+  await SubsystemMaster.deleteOne({ _id: subsystem._id });
+  return response.json({ success: true, data: { deletedId: subsystem._id } });
 }
 
 export async function listHealthConditions(request, response) {
@@ -425,16 +476,17 @@ export async function deleteCurrency(request, response) {
 }
 
 export async function downloadCurrencyImportTemplate(request, response) {
+  const buffer = await createCurrencyImportTemplate();
   response.set({
-    'Content-Type': 'text/csv; charset=utf-8',
-    'Content-Disposition': 'attachment; filename="country-currency-template.csv"',
+    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'Content-Disposition': 'attachment; filename="country-currency-template.xlsx"',
   });
-  return response.send('Country Name,ISO 4217 Currency Code,Currency Name,Currency Symbol\r\n');
+  return response.send(buffer);
 }
 
 export async function previewCurrencyImport(request, response) {
   if (!request.file) throw httpError('Select a Country and Currency CSV file.', 400);
-  const rows = parseCurrencyCsv(request.file.buffer);
+  const rows = await parseCurrencyUpload(request.file);
   const previewRows = [];
   const seenKeys = new Set();
   const candidates = [];
@@ -481,7 +533,7 @@ export async function previewCurrencyImport(request, response) {
 
 export async function importCurrencies(request, response) {
   if (!request.file) throw httpError('Select a Country and Currency CSV file.', 400);
-  const rows = parseCurrencyCsv(request.file.buffer);
+  const rows = await parseCurrencyUpload(request.file);
   const errors = [];
   const normalizedRows = [];
   const seenKeys = new Set();
@@ -539,4 +591,71 @@ export async function importCurrencies(request, response) {
       approvalStatus: 'pending',
     },
   });
+}
+
+async function readVendorWorkbook(buffer) {
+  const rows = await parseVendorWorkbook(buffer);
+  const found = await Vendor.find({ vendorCode: { $in: rows.map(({ vendorCode }) => vendorCode).filter(Boolean) } }).select('vendorCode').lean();
+  const existing = new Set(found.map(({ vendorCode }) => vendorCode));
+  rows.forEach((row) => { if (existing.has(row.vendorCode)) row.errors.push('Vendor Code already exists.'); });
+  return rows;
+}
+
+export async function downloadVendorImportTemplate(request, response) {
+  const buffer = await createVendorImportTemplate();
+  response.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename="vendor-template.xlsx"' });
+  return response.send(buffer);
+}
+
+export async function previewVendorImport(request, response) {
+  if (!request.file) throw httpError('Select a Vendor .xlsx workbook.', 400);
+  const rows = await readVendorWorkbook(request.file.buffer);
+  return response.json({ success: true, data: { rows } });
+}
+
+export async function importVendors(request, response) {
+  if (!request.file) throw httpError('Select a Vendor .xlsx workbook.', 400);
+  const rows = await readVendorWorkbook(request.file.buffer);
+  const errors = rows.flatMap(({ rowNumber, errors: rowErrors }) => rowErrors.map((message) => ({ rowNumber, message })));
+  if (!rows.length) throw httpError('Vendor workbook contains no records.', 400);
+  if (errors.length) return response.status(422).json({ success: false, message: 'No vendors were imported. Correct the workbook errors.', data: { errors } });
+  await runMongoTransaction((session) => Vendor.insertMany(rows.map(({ vendorCode, vendorName }) => ({
+    vendorCode,
+    vendorName,
+    isActive: false,
+    approvalStatus: 'pending',
+    createdBy: request.user._id,
+    updatedBy: request.user._id,
+  })), { session, ordered: true }));
+  return response.status(201).json({ success: true, message: `${rows.length} vendor(s) imported as pending approval and inactive.`, data: { imported: rows.length } });
+}
+
+export async function listVendors(request, response) {
+  const vendors = await Vendor.find().sort({ vendorCode: 1 }).select('vendorCode vendorName isActive approvalStatus approvedBy approvedAt createdAt')
+    .populate('approvedBy', 'userId name').lean();
+  return response.json({ success: true, data: { vendors } });
+}
+
+export async function approveVendor(request, response) {
+  const vendor = await Vendor.findById(request.params.id);
+  if (!vendor) throw httpError('Vendor not found.', 404);
+  vendor.approvalStatus = 'approved';
+  vendor.approvedBy = request.user._id;
+  vendor.approvedAt = new Date();
+  vendor.updatedBy = request.user._id;
+  await vendor.save();
+  return response.json({ success: true, data: { vendor } });
+}
+
+export async function updateVendor(request, response) {
+  const vendor = await Vendor.findById(request.params.id);
+  if (!vendor) throw httpError('Vendor not found.', 404);
+  validateActiveFlag(request.body.isActive);
+  if (request.body.isActive === true && vendor.approvalStatus !== 'approved') {
+    throw httpError('Approve the vendor before activating it.', 409);
+  }
+  if (request.body.isActive !== undefined) vendor.isActive = request.body.isActive;
+  vendor.updatedBy = request.user._id;
+  await vendor.save();
+  return response.json({ success: true, data: { vendor } });
 }

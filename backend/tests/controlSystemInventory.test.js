@@ -37,12 +37,13 @@ function referenceData(overrides = {}) {
   return createControlSystemReferences({ systems, subsystems, healthConditions, locations, engineers });
 }
 
-async function workbookBuffer(variant, rows, { formulaCell } = {}) {
+async function workbookBuffer(variant, rows, { formulaCell, customHeaders = [], excludedHeaders = [] } = {}) {
   const workbook = new ExcelJS.Workbook();
   const worksheet = workbook.addWorksheet('Inventory');
-  worksheet.addRow(INVENTORY_HEADERS[variant]);
+  const headers = [...INVENTORY_HEADERS[variant].filter((header) => !excludedHeaders.includes(header)), ...customHeaders];
+  worksheet.addRow(headers);
   for (const values of rows) {
-    worksheet.addRow(INVENTORY_HEADERS[variant].map((header) => values[header] ?? ''));
+    worksheet.addRow(headers.map((header) => values[header] ?? ''));
   }
   if (formulaCell) worksheet.getCell(formulaCell).value = { formula: '1+1' };
   return Buffer.from(await workbook.xlsx.writeBuffer());
@@ -89,7 +90,52 @@ test('preserves the exact confirmed 23-column standard template and the Section 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer);
     assert.deepEqual(workbook.worksheets[0].getRow(1).values.slice(1), INVENTORY_HEADERS[variant]);
+    assert.match(workbook.worksheets[0].getCell('B1').note, /MANDATORY/);
+    assert.match(workbook.worksheets[0].getCell('D1').note, /MANDATORY/);
+    assert.match(workbook.worksheets[0].getCell('F1').note, /OPTIONAL/);
+    assert.equal(workbook.worksheets[0].views[0].ySplit, 1);
   }
+});
+
+test('administrator-added template headings are optional, retained as custom fields, and do not alter standard mappings', async () => {
+  const customHeaders = ['Calibration Notes', 'Local Asset Ref'];
+  const template = await createInventoryTemplate('standard', customHeaders);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(template);
+  assert.deepEqual(workbook.worksheets[0].getRow(1).values.slice(-2), customHeaders);
+  assert.equal(workbook.worksheets[0].model.autoFilter, 'A1:Y1');
+  assert.match(workbook.worksheets[0].getRow(1).getCell(24).note, /OPTIONAL CUSTOM FIELD/);
+
+  const parsed = await parseInventoryWorkbook(await workbookBuffer('standard', [{
+    ...standardRow,
+    'Calibration Notes': 'Check during next maintenance',
+    'Local Asset Ref': 'CS-LOCAL-08',
+  }], { customHeaders }), referenceData());
+  assert.equal(parsed.errors.length, 0);
+  assert.equal(parsed.rows[0].record.itemName, 'Controller');
+  assert.deepEqual(parsed.rows[0].record.customFields, {
+    'Calibration Notes': 'Check during next maintenance',
+    'Local Asset Ref': 'CS-LOCAL-08',
+  });
+});
+
+test('rejects duplicate, standard-name, and excessive custom template headings', async () => {
+  await assert.rejects(createInventoryTemplate('standard', ['System']), /different from standard/);
+  await assert.rejects(createInventoryTemplate('standard', ['Local Ref', ' local  ref ']), /unique/);
+  await assert.rejects(createInventoryTemplate('standard', Array.from({ length: 10 }, (_, index) => `Local ${index}`)), /no more than 9/);
+});
+
+test('allows optional standard columns to be removed while retaining mandatory mapping and values', async () => {
+  const excludedHeaders = ['Make', 'Remarks', 'Firmware Version'];
+  const template = new ExcelJS.Workbook();
+  await template.xlsx.load(await createInventoryTemplate('standard', [], excludedHeaders));
+  assert.deepEqual(template.worksheets[0].getRow(1).values.slice(1), INVENTORY_HEADERS.standard.filter((header) => !excludedHeaders.includes(header)));
+  await assert.rejects(createInventoryTemplate('standard', [], ['System']), /Mandatory or unknown/);
+
+  const parsed = await parseInventoryWorkbook(await workbookBuffer('standard', [standardRow], { excludedHeaders }), referenceData());
+  assert.equal(parsed.errors.length, 0);
+  assert.equal(parsed.rows[0].record.itemName, 'Controller');
+  assert.equal(parsed.rows[0].record.spareQty, 3);
 });
 
 test('recognizes Control system and parent-linked Cryo case-insensitively and canonicalizes values', async () => {
@@ -244,7 +290,7 @@ test('fills blank Custodian cells from defaults and row overrides without replac
   assert.equal(parsed.rows[2].previewRow.custodianAssignedBy, 'Excel');
 });
 
-test('rejects inactive, missing, or system-unauthorized Custodian Engineers', async () => {
+test('rejects inactive or missing Custodian Engineers but permits new System assignments', async () => {
   const inactive = await parseInventoryWorkbook(await workbookBuffer('standard', [{
     ...standardRow,
     Custodian: 'ENG001',
@@ -267,7 +313,14 @@ test('rejects inactive, missing, or system-unauthorized Custodian Engineers', as
     isActive: true,
     assignedSystems: ['Other system'],
   }] }));
-  assert.ok(unauthorized.errors[0].messages.some((message) => message.includes('not assigned to System "Control system"')));
+  assert.equal(unauthorized.errors.length, 0);
+  assert.deepEqual(unauthorized.rows[0].assignment, {
+    engineerId: ENGINEER_ID,
+    userId: 'ENG001',
+    systemId: SYSTEM_ID,
+    systemName: 'Control system',
+    subsystemName: 'Cryo',
+  });
 
   const missing = await parseInventoryWorkbook(await workbookBuffer('standard', [{
     ...standardRow,
@@ -276,7 +329,7 @@ test('rejects inactive, missing, or system-unauthorized Custodian Engineers', as
   assert.ok(missing.errors[0].messages.some((message) => message.includes('does not match an Engineer account')));
 });
 
-test('rejects a Custodian who is assigned to the System but not the selected Subsystem', async () => {
+test('permits a missing Subsystem assignment and records it for import', async () => {
   const parsed = await parseInventoryWorkbook(await workbookBuffer('standard', [standardRow]), referenceData({
     engineers: [{
       _id: ENGINEER_ID,
@@ -287,12 +340,11 @@ test('rejects a Custodian who is assigned to the System but not the selected Sub
       assignedSubSystems: ['Valve'],
     }],
   }));
-  assert.ok(parsed.errors[0].messages.some((message) => (
-    message.includes('not assigned to Subsystem "Cryo" under System "Control system"')
-  )));
+  assert.equal(parsed.errors.length, 0);
+  assert.equal(parsed.rows[0].assignment.subsystemName, 'Cryo');
 });
 
-test('matches Engineer system assignments stored as ObjectIds, IDs, or populated System objects', async () => {
+test('validates existing Engineer accounts regardless of their current System assignment shape', async () => {
   const assignmentShapes = [
     new mongoose.Types.ObjectId(SYSTEM_ID),
     SYSTEM_ID,
@@ -329,7 +381,38 @@ test('matches Engineer system assignments stored as ObjectIds, IDs, or populated
       assignedSystems: [{ _id: OTHER_SYSTEM_ID, name: 'Control System' }],
     }],
   }));
-  assert.ok(mismatchedReference.errors[0].messages.some((message) => message.includes('not assigned to System "Control system"')));
+  assert.equal(mismatchedReference.errors.length, 0);
+  assert.equal(mismatchedReference.rows[0].assignment.systemName, 'Control system');
+});
+
+test('collects multiple Engineer System and Subsystem assignments without duplicates', async () => {
+  const rows = [
+    { ...standardRow, Custodian: 'SH0234' },
+    { ...standardRow, 'S. No.': '2', 'Item Name': 'Second controller', 'Tag No': 'TAG-002', Custodian: 'SH0234', 'Sub system': 'ES PLC Hardware' },
+    { ...standardRow, 'S. No.': '3', 'Item Name': 'Third controller', 'Tag No': 'TAG-003', Custodian: 'SH0234', System: 'Other system', 'Sub system': '', Location: '' },
+    { ...standardRow, 'S. No.': '4', 'Item Name': 'Fourth controller', 'Tag No': 'TAG-004', Custodian: 'SH1234' },
+    { ...standardRow, 'S. No.': '5', 'Item Name': 'Fifth controller', 'Tag No': 'TAG-005', Custodian: 'SH002', 'Sub system': '' },
+  ];
+  const parsed = await parseInventoryWorkbook(await workbookBuffer('standard', rows), referenceData({
+    systems: [{ _id: SYSTEM_ID, name: 'Control system' }, { _id: OTHER_SYSTEM_ID, name: 'Other system' }],
+    subsystems: [
+      { _id: '333333333333333333333333', system: SYSTEM_ID, name: 'Cryo' },
+      { _id: '444444444444444444444444', system: SYSTEM_ID, name: 'ES PLC Hardware' },
+    ],
+    engineers: [
+      { _id: ENGINEER_ID, userId: 'SH0234', name: 'Engineer A', isActive: true, assignedSystems: ['Other system'], assignedSubSystems: ['Valve'] },
+      { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', userId: 'SH1234', name: 'Engineer B', isActive: true, assignedSystems: [], assignedSubSystems: [] },
+      { _id: 'bbbbbbbbbbbbbbbbbbbbbbbb', userId: 'SH002', name: 'Engineer C', isActive: true, assignedSystems: [], assignedSubSystems: [] },
+    ],
+  }));
+  assert.equal(parsed.errors.length, 0);
+  assert.deepEqual(parsed.rows.map(({ assignment }) => [assignment.userId, assignment.systemName, assignment.subsystemName]), [
+    ['SH0234', 'Control system', 'Cryo'],
+    ['SH0234', 'Control system', 'ES PLC Hardware'],
+    ['SH0234', 'Other system', ''],
+    ['SH1234', 'Control system', 'Cryo'],
+    ['SH002', 'Control system', ''],
+  ]);
 });
 
 test('keeps Section III quantity separate from installed and spare quantities', async () => {
@@ -403,9 +486,13 @@ test('validation failure records an attempt without entering the inventory write
     [HealthCondition, 'find', HealthCondition.find],
     [StorageLocation, 'find', StorageLocation.find],
     [User, 'find', User.find],
+    [User, 'bulkWrite', User.bulkWrite],
+    [mongoose, 'startSession', mongoose.startSession],
   ];
   const state = {
     inventoryWrites: 0,
+    assignmentWrites: 0,
+    writeSession: null,
     historyWrites: 0,
     history: null,
     existingRecords: [],
@@ -425,12 +512,14 @@ test('validation failure records an attempt without entering the inventory write
     return {
       select() { return this; },
       lean() { return Promise.resolve(value); },
+      session() { return this; },
       then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); },
     };
   }
   try {
     InventoryImport.findOne = (filter) => {
       const committedStatuses = filter.status?.$in;
+      if (filter.fileHash && filter.fileHash !== state.history?.fileHash) return query(null);
       return query(committedStatuses && !committedStatuses.includes(state.history?.status) ? null : state.history);
     };
     InventoryImport.create = async ([record]) => {
@@ -446,12 +535,26 @@ test('validation failure records an attempt without entering the inventory write
       return state.history;
     };
     InventoryItem.find = () => query(state.existingRecords);
-    InventoryItem.insertMany = async () => { state.inventoryWrites += 1; };
+    InventoryItem.insertMany = async (_records, options) => { state.inventoryWrites += 1; state.writeSession = options.session; };
     SystemMaster.find = () => query(state.systems);
     SubsystemMaster.find = () => query(state.subsystems);
     HealthCondition.find = () => query(state.healthConditions);
     StorageLocation.find = () => query(state.locations);
     User.find = () => query(state.engineers);
+    User.bulkWrite = async (operations, options) => {
+      state.assignmentWrites += operations.length;
+      state.writeSession = options.session;
+      for (const { updateOne } of operations) {
+        const engineer = state.engineers.find(({ _id }) => String(_id) === String(updateOne.filter._id));
+        for (const [field, update] of Object.entries(updateOne.update.$addToSet || {})) {
+          const additions = update.$each || [update];
+          engineer[field] = [...new Set([...(engineer[field] || []), ...additions])];
+        }
+      }
+      return { matchedCount: operations.length };
+    };
+    const transactionSession = { withTransaction: async (operation) => operation(), endSession: async () => {} };
+    mongoose.startSession = async () => transactionSession;
 
     const blankCustodianFile = await workbookBuffer('standard', [{ ...standardRow, Custodian: '' }]);
     const previewResponse = {
@@ -503,6 +606,32 @@ test('validation failure records an attempt without entering the inventory write
     assert.equal(response.statusCode, 409);
     assert.match(response.body.message, /already imported/);
     assert.equal(state.history.attempts.length, 2);
+
+    state.history = null;
+    state.existingRecords = [];
+    state.engineers[0].assignedSystems = ['Other System'];
+    state.engineers[0].assignedSubSystems = ['Valve'];
+    const newSystemFile = await workbookBuffer('standard', [{ ...standardRow, 'S. No.': '99', 'Item Name': 'New assigned controller', 'Tag No': 'TAG-099' }]);
+    await confirmImport({ ...request, file: { buffer: newSystemFile, originalname: 'new-assignment.xlsx' } }, response);
+    assert.equal(response.statusCode, 201);
+    assert.deepEqual(state.engineers[0].assignedSystems, ['Other System', 'Control system']);
+    assert.deepEqual(state.engineers[0].assignedSubSystems, ['Valve', 'Cryo']);
+    assert.equal(state.assignmentWrites, 1);
+    assert.equal(state.inventoryWrites, 1);
+    assert.equal(state.writeSession, transactionSession);
+    assert.equal(response.body.data.assignmentsUpdated, 2);
+
+    const existingAssignmentFile = await workbookBuffer('standard', [{ ...standardRow, 'S. No.': '100', 'Item Name': 'Existing assignment controller', 'Tag No': 'TAG-100' }]);
+    await confirmImport({ ...request, file: { buffer: existingAssignmentFile, originalname: 'existing-assignment.xlsx' } }, response);
+    assert.equal(response.statusCode, 201);
+    assert.equal(response.body.data.assignmentsUpdated, 0);
+    assert.equal(state.assignmentWrites, 1);
+    assert.equal(state.inventoryWrites, 2);
+
+    await confirmImport({ ...request, file: { buffer: existingAssignmentFile, originalname: 'existing-assignment.xlsx' } }, response);
+    assert.equal(response.statusCode, 409);
+    assert.deepEqual(state.engineers[0].assignedSystems, ['Other System', 'Control system']);
+    assert.deepEqual(state.engineers[0].assignedSubSystems, ['Valve', 'Cryo']);
   } finally {
     for (const [model, method, original] of mocks) model[method] = original;
   }

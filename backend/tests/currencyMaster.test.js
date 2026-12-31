@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import ExcelJS from 'exceljs';
 import Currency from '../models/Currency.js';
-import { normalizeCurrencyInput, parseCurrencyCsv } from '../services/currencyImportService.js';
+import { createCurrencyImportTemplate, normalizeCurrencyInput, parseCurrencyCsv, parseCurrencyUpload, parseCurrencyWorkbook } from '../services/currencyImportService.js';
 import { isIso4217CurrencyCode } from '../utils/iso4217.js';
 
 test('currency master normalizes ISO code and stores a pending country-currency record', async () => {
@@ -62,4 +63,17 @@ test('CSV import rejects wrong headers, malformed widths and unclosed quotes', (
   assert.throws(() => parseCurrencyCsv(Buffer.from(
     'Country Name,ISO 4217 Currency Code,Currency Name,Currency Symbol\r\n"India,INR,Indian Rupee,₹\r\n',
   )), /unclosed quoted field/);
+});
+
+test('Excel currency template preserves approved header mapping and round-trips workbook rows', async () => {
+  const buffer = await createCurrencyImportTemplate();
+  const rows = await parseCurrencyWorkbook(buffer);
+  assert.deepEqual(rows, []);
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Country Currency');
+  sheet.addRow(['Country Name', 'ISO 4217 Currency Code', 'Currency Name', 'Currency Symbol']);
+  sheet.addRow(['India', 'INR', 'Indian Rupee', '₹']);
+  const imported = await parseCurrencyWorkbook(Buffer.from(await workbook.xlsx.writeBuffer()));
+  assert.deepEqual(imported, [{ rowNumber: 2, record: { countryName: 'India', code: 'INR', name: 'Indian Rupee', symbol: '₹' } }]);
+  assert.deepEqual(await parseCurrencyUpload({ originalname: 'currency.xlsx', buffer: Buffer.from(await workbook.xlsx.writeBuffer()) }), imported);
 });

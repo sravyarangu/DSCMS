@@ -1,5 +1,16 @@
 import InventoryItem from '../models/InventoryItem.js';
 import StockTransaction from '../models/StockTransaction.js';
+import PurchaseOrder from '../models/PurchaseOrder.js';
+import Receipt from '../models/Receipt.js';
+import ItemIssueRequest from '../models/ItemIssueRequest.js';
+import EquipmentIssue from '../models/EquipmentIssue.js';
+import ConsumableIssue from '../models/ConsumableIssue.js';
+import InventoryImport from '../models/InventoryImport.js';
+import Currency from '../models/Currency.js';
+import Vendor from '../models/Vendor.js';
+import SystemMaster from '../models/SystemMaster.js';
+import SubsystemMaster from '../models/SubsystemMaster.js';
+import HealthCondition from '../models/HealthCondition.js';
 
 const spareOnly = { classification: 'spare_consumable' };
 
@@ -10,29 +21,30 @@ export async function getDashboardSummary() {
         $group: {
           _id: null,
           totalInventoryItems: { $sum: 1 },
-          availableStock: {
-            $sum: {
-              $cond: [
-                {
-                  $and: [
-                    { $eq: ['$classification', 'spare_consumable'] },
-                    { $eq: ['$approvalStatus', 'approved'] },
-                  ],
-                },
-                { $max: [0, { $subtract: ['$availableQuantity', '$reservedQuantity'] }] },
-                0,
-              ],
-            },
-          },
+          availableStock: { $sum: { $cond: [
+            { $and: [{ $eq: [{ $type: '$importId' }, 'missing'] }, { $eq: ['$classification', 'spare_consumable'] }, { $eq: ['$approvalStatus', 'approved'] }] },
+            { $max: [0, { $subtract: ['$availableQuantity', '$reservedQuantity'] }] },
+            { $cond: [{ $and: [{ $eq: [{ $type: '$importId' }, 'objectId'] }, { $eq: ['$section', 'Control System'] }] }, { $ifNull: ['$spareQty', 0] }, 0] },
+          ] } },
         },
       },
     ]),
-    StockTransaction.aggregate([
-      { $match: { status: 'pending' } },
-      { $count: 'pendingApprovals' },
-    ]),
+    Promise.all([
+      StockTransaction.countDocuments({ status: 'pending' }),
+      ItemIssueRequest.countDocuments({ status: 'Pending Approval' }),
+      EquipmentIssue.countDocuments({ status: 'Pending Approval' }),
+      ConsumableIssue.countDocuments({ status: 'Pending Approval' }),
+      Receipt.countDocuments({ status: 'Pending Approval' }),
+      InventoryItem.countDocuments({ approvalStatus: 'pending' }),
+      InventoryImport.countDocuments({ status: 'pending_approval' }),
+      Currency.countDocuments({ approvalStatus: 'pending' }),
+      Vendor.countDocuments({ approvalStatus: 'pending' }),
+      SystemMaster.countDocuments({ approvalStatus: 'pending' }),
+      SubsystemMaster.countDocuments({ approvalStatus: 'pending' }),
+      HealthCondition.countDocuments({ approvalStatus: 'pending' }),
+    ]).then((counts) => counts.reduce((total, count) => total + count, 0)),
     InventoryItem.aggregate([
-      { $match: { ...spareOnly, approvalStatus: 'approved' } },
+      { $match: { ...spareOnly, approvalStatus: 'approved', importId: { $exists: false } } },
       {
         $match: {
           $expr: {
@@ -50,6 +62,7 @@ export async function getDashboardSummary() {
         $match: {
           section: 'Control System',
           importId: { $exists: true },
+          approvalStatus: 'approved',
           spareQty: { $type: 'number' },
           minimumSpareQty: { $type: 'number' },
         },
@@ -61,7 +74,7 @@ export async function getDashboardSummary() {
   return {
     totalInventoryItems: inventory[0]?.totalInventoryItems || 0,
     availableStock: inventory[0]?.availableStock || 0,
-    pendingApprovals: approvals[0]?.pendingApprovals || 0,
+    pendingApprovals: approvals || 0,
     reorderAlerts: (reorder[0]?.reorderAlerts || 0) + (importedReorder[0]?.reorderAlerts || 0),
   };
 }
@@ -81,14 +94,27 @@ async function getDistribution(match, groupField) {
 }
 
 export async function getInventoryDistribution() {
-  const entries = await getDistribution({}, '$section');
-  return { entries };
+  const [entries, rows] = await Promise.all([
+    getDistribution({}, '$system'),
+    InventoryItem.aggregate([
+      { $group: { _id: { system: '$system', subsystem: '$subsystem' }, itemCount: { $sum: 1 } } },
+      { $sort: { '_id.system': 1, '_id.subsystem': 1 } },
+    ]),
+  ]);
+  return { entries, systems: rows.map(({ _id, itemCount }) => ({ system: _id.system, subsystem: _id.subsystem || '', itemCount })) };
 }
 
 export async function getSectionDistribution(section) {
   if (section) {
-    const entries = await getDistribution({ section }, '$system');
-    return { sections: [], entries };
+    const [entries, subsystems] = await Promise.all([
+      getDistribution({ section }, '$system'),
+      InventoryItem.aggregate([
+        { $match: { section } },
+        { $group: { _id: { system: '$system', subsystem: '$subsystem' }, itemCount: { $sum: 1 } } },
+        { $sort: { '_id.system': 1, '_id.subsystem': 1 } },
+      ]),
+    ]);
+    return { sections: [], entries, subsystems: subsystems.map(({ _id, itemCount }) => ({ system: _id.system, subsystem: _id.subsystem || '', itemCount })) };
   }
 
   const rows = await InventoryItem.aggregate([
@@ -118,19 +144,39 @@ export async function getSectionDistribution(section) {
 }
 
 export async function getRecentTransactions() {
-  const transactions = await StockTransaction.find({})
-    .sort({ createdAt: -1 })
-    .limit(10)
-    .select('transactionType itemName quantity section system status createdAt')
-    .lean();
-  return transactions.map((transaction) => ({
-    id: transaction._id.toString(),
-    transactionType: transaction.transactionType,
-    itemName: transaction.itemName,
-    quantity: transaction.quantity,
-    section: transaction.section,
-    system: transaction.system,
-    status: transaction.status,
-    createdAt: transaction.createdAt,
-  }));
+  const [transactions, purchaseOrders, receipts, requests] = await Promise.all([
+    StockTransaction.find({ transactionType: { $ne: 'receipt' } })
+      .sort({ createdAt: -1 }).limit(8)
+      .select('transactionType itemName quantity section system status createdAt sourceIssueRequest')
+      .lean(),
+    PurchaseOrder.find({}).sort({ createdAt: -1 }).limit(5)
+      .select('poNumber itemDescription status createdAt').lean(),
+    Receipt.find({}).sort({ updatedAt: -1 }).limit(5)
+      .select('receiptId status items createdAt updatedAt').lean(),
+    ItemIssueRequest.find({}).sort({ updatedAt: -1 }).limit(5)
+      .select('requestId system subsystem status items createdAt updatedAt').lean(),
+  ]);
+  const activity = [
+    ...transactions.map((entry) => ({
+      id: `transaction:${entry._id}`, eventType: entry.transactionType,
+      title: `${entry.transactionType.replaceAll('_', ' ')} recorded`,
+      description: `${entry.itemName} · ${entry.quantity} unit(s)`, reference: entry.sourceIssueRequest ? 'Item issue' : '',
+      quantity: entry.quantity, section: entry.section, system: entry.system, status: entry.status, createdAt: entry.createdAt,
+    })),
+    ...purchaseOrders.map((entry) => ({
+      id: `purchase-order:${entry._id}`, eventType: 'purchase-order', title: 'Purchase Order created',
+      description: entry.itemDescription, reference: entry.poNumber, status: entry.status, createdAt: entry.createdAt,
+    })),
+    ...receipts.map((entry) => ({
+      id: `receipt:${entry._id}`, eventType: 'receipt', title: `Receipt ${entry.status.toLowerCase()}`,
+      description: `${entry.items.length} line item(s)`, reference: entry.receiptId, quantity: entry.items.reduce((sum, item) => sum + item.quantity, 0),
+      status: entry.status, createdAt: entry.updatedAt || entry.createdAt,
+    })),
+    ...requests.map((entry) => ({
+      id: `item-request:${entry._id}`, eventType: 'item-request', title: `Item Issue Request ${entry.status.toLowerCase()}`,
+      description: `${entry.items.length} item(s) · ${entry.system}${entry.subsystem ? ` / ${entry.subsystem}` : ''}`,
+      reference: entry.requestId, status: entry.status, createdAt: entry.updatedAt || entry.createdAt,
+    })),
+  ];
+  return activity.sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt)).slice(0, 10);
 }

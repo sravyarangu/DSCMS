@@ -9,4 +9,8 @@ export const notificationService = {
     const { data } = await api.post(`/notifications/${id}/read`);
     return data.data.notification;
   },
+  async markAllRead() {
+    const { data } = await api.post('/notifications/read-all');
+    return data.data;
+  },
 };

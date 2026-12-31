@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import InventoryImport from '../models/InventoryImport.js';
 import InventoryItem from '../models/InventoryItem.js';
+import User from '../models/User.js';
 import HealthCondition from '../models/HealthCondition.js';
 import { ROLES } from '../config/roles.js';
 import { normalizeMasterValue } from '../utils/normalizeMasterValue.js';
@@ -13,6 +14,7 @@ import {
   fingerprintInventoryRecord,
   getControlSystemReferenceData,
   getAssignedSystemNames,
+  getInventoryTemplateOptions,
   parseInventoryWorkbook,
 } from '../services/controlSystemInventoryService.js';
 
@@ -48,6 +50,76 @@ function withValidationSummary(parsed, duplicateImport = null) {
     duplicateImport,
     canImport: parsed.errors.length === 0 && parsed.globalWarnings.length === 0 && !duplicateImport,
   };
+}
+
+function assignmentValue(value) {
+  if (typeof value === 'string') return normalizeMasterValue(value);
+  if (!value || typeof value !== 'object') return '';
+  return normalizeMasterValue(value.name || value._id?.toString?.() || value._id || value.id || '');
+}
+
+async function persistEngineerAssignments(parsedRows, session) {
+  const assignmentsByEngineer = new Map();
+  for (const { assignment } of parsedRows) {
+    if (!assignment) continue;
+    const engineerId = String(assignment.engineerId);
+    const existing = assignmentsByEngineer.get(engineerId) || {
+      engineerId: assignment.engineerId,
+      userId: assignment.userId,
+      systems: new Map(),
+      subsystems: new Map(),
+    };
+    existing.systems.set(normalizeMasterValue(assignment.systemName), {
+      id: String(assignment.systemId),
+      name: assignment.systemName,
+    });
+    if (assignment.subsystemName) existing.subsystems.set(normalizeMasterValue(assignment.subsystemName), assignment.subsystemName);
+    assignmentsByEngineer.set(engineerId, existing);
+  }
+  if (!assignmentsByEngineer.size) return 0;
+
+  const assignments = [...assignmentsByEngineer.values()];
+  const engineers = await User.find({
+    _id: { $in: assignments.map(({ engineerId }) => engineerId) },
+    role: ROLES.ENGINEER,
+    isActive: true,
+  }).select('_id userId assignedSystems assignedSubSystems').session(session).lean();
+  const engineerById = new Map(engineers.map((engineer) => [String(engineer._id), engineer]));
+  if (engineerById.size !== assignments.length) {
+    throw httpError('An Engineer in the workbook no longer exists or is inactive. No inventory or assignment changes were committed.', 409);
+  }
+
+  const operations = [];
+  let assignmentCount = 0;
+  for (const assignment of assignments) {
+    const engineer = engineerById.get(String(assignment.engineerId));
+    const existingSystems = new Set((engineer.assignedSystems || []).map(assignmentValue));
+    const existingSubsystems = new Set((engineer.assignedSubSystems || []).map(assignmentValue));
+    const addSystems = [...assignment.systems.values()]
+      .filter(({ id, name }) => !existingSystems.has(normalizeMasterValue(name)) && !existingSystems.has(normalizeMasterValue(id)))
+      .map(({ name }) => name);
+    const addSubsystems = [...assignment.subsystems.entries()]
+      .filter(([key]) => !existingSubsystems.has(key))
+      .map(([, name]) => name);
+    const addToSet = {};
+    if (addSystems.length) addToSet.assignedSystems = { $each: addSystems };
+    if (addSubsystems.length) addToSet.assignedSubSystems = { $each: addSubsystems };
+    assignmentCount += addSystems.length + addSubsystems.length;
+    if (Object.keys(addToSet).length) {
+      operations.push({
+        updateOne: {
+          filter: { _id: engineer._id, role: ROLES.ENGINEER, isActive: true },
+          update: { $addToSet: addToSet },
+        },
+      });
+    }
+  }
+  if (!operations.length) return 0;
+  const result = await User.bulkWrite(operations, { session, ordered: true });
+  if (result.matchedCount !== operations.length) {
+    throw httpError('Engineer assignments changed during import. No inventory or assignment changes were committed.', 409);
+  }
+  return assignmentCount;
 }
 
 async function addExistingRecordErrors(parsed) {
@@ -181,7 +253,20 @@ function publicImport(importRecord) {
 
 export async function downloadTemplate(request, response) {
   const variant = request.query.variant || 'standard';
-  const buffer = await createInventoryTemplate(variant);
+  let customHeaders = request.query.customHeaders || [];
+  let excludedHeaders = request.query.excludedHeaders || [];
+  if (typeof customHeaders === 'string') {
+    try { customHeaders = JSON.parse(customHeaders); }
+    catch { throw httpError('Additional column headings must be submitted as a valid JSON array.', 400); }
+  }
+  if (typeof excludedHeaders === 'string') {
+    try { excludedHeaders = JSON.parse(excludedHeaders); }
+    catch { throw httpError('Removed standard headings must be submitted as a valid JSON array.', 400); }
+  }
+  if (Array.isArray(customHeaders) && customHeaders.length && request.user.role !== ROLES.ADMINISTRATIVE) {
+    throw httpError('Only an Administrative user can add custom inventory template headings.', 403);
+  }
+  const buffer = await createInventoryTemplate(variant, customHeaders, excludedHeaders);
   response.set({
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'Content-Disposition': `attachment; filename="control-systems-inventory-${variant}.xlsx"`,
@@ -232,6 +317,7 @@ export async function getReferenceOptions(request, response) {
             assignedSubSystems: engineer.assignedSubSystems || [],
           }))
         : [],
+      templates: getInventoryTemplateOptions(),
     },
   });
 }
@@ -326,7 +412,7 @@ export async function confirmImport(request, response) {
   }
 
   try {
-    const savedHistory = await runMongoTransaction(async (session) => {
+    const { savedHistory, assignmentsUpdated } = await runMongoTransaction(async (session) => {
       const importRecord = await persistImportAttempt({
         request,
         parsed,
@@ -343,13 +429,14 @@ export async function confirmImport(request, response) {
         importId: importRecord._id,
         importedBy: request.user._id,
       }));
+      const assignmentsUpdated = await persistEngineerAssignments(parsed.rows, session);
       await InventoryItem.insertMany(records, { session, ordered: true });
-      return importRecord;
+      return { savedHistory: importRecord, assignmentsUpdated };
     });
     return response.status(201).json({
       success: true,
-      message: `${parsed.totalRows} inventory record(s) imported.`,
-      data: { import: publicImport(savedHistory) },
+      message: `${parsed.totalRows} inventory record(s) imported; ${assignmentsUpdated} Engineer assignment(s) updated.`,
+      data: { import: publicImport(savedHistory), assignmentsUpdated },
     });
   } catch (error) {
     const concurrentImport = await InventoryImport.findOne({ fileHash })
@@ -465,6 +552,7 @@ export async function listImportedInventory(request, response) {
     const purchaseDate = purchaseDates.get(normalizeMasterValue(record.poRef)) || null;
     return {
       ...record,
+      customFields: record.customFields instanceof Map ? Object.fromEntries(record.customFields) : record.customFields || {},
       purchaseDate,
       shelfLifeEndDate: getShelfLifeEndDate({ ...record, purchaseDate }),
     };

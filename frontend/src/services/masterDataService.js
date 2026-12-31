@@ -29,6 +29,10 @@ export const masterDataService = {
     const { data } = await api.patch(`/master-data/subsystems/${id}`, changes);
     return data.data.subsystem;
   },
+  async deleteSubsystem(id) {
+    const { data } = await api.delete(`/master-data/subsystems/${id}`);
+    return data;
+  },
   async approveSubsystem(id) {
     const { data } = await api.post(`/master-data/subsystems/${id}/approve`);
     return data.data.subsystem;
@@ -88,5 +92,31 @@ export const masterDataService = {
   async deleteCurrency(id) {
     const { data } = await api.delete(`/master-data/currencies/${id}`);
     return data;
+  },
+  async downloadVendorImportTemplate() {
+    const { data } = await api.get('/master-data/vendors/import-template', { responseType: 'blob' });
+    return data;
+  },
+  async previewVendorImport(file) {
+    const form = new FormData(); form.append('file', file);
+    const { data } = await api.post('/master-data/vendors/import/preview', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+    return data.data.rows;
+  },
+  async importVendors(file) {
+    const form = new FormData(); form.append('file', file);
+    const { data } = await api.post('/master-data/vendors/import', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+    return data;
+  },
+  async listVendors() {
+    const { data } = await api.get('/master-data/vendors');
+    return data.data.vendors;
+  },
+  async approveVendor(id) {
+    const { data } = await api.post(`/master-data/vendors/${id}/approve`);
+    return data.data.vendor;
+  },
+  async updateVendor(id, changes) {
+    const { data } = await api.patch(`/master-data/vendors/${id}`, changes);
+    return data.data.vendor;
   },
 };

@@ -10,6 +10,44 @@ export { getShelfLifeEndDate };
 
 const DEFAULT_SHELF_LIFE_WARNING_DAYS = 30;
 
+export function engineerMatchesInventoryAssignment(engineer, record) {
+  const systemMatch = (engineer.assignedSystems || []).some((value) => normalizeMasterValue(value?.name || value) === normalizeMasterValue(record.system));
+  const assignedSubSystems = engineer.assignedSubSystems || [];
+  const subsystemMatch = !record.subsystem || !assignedSubSystems.length
+    || assignedSubSystems.some((value) => normalizeMasterValue(value?.name || value) === normalizeMasterValue(record.subsystem));
+  return systemMatch && subsystemMatch;
+}
+
+export function getInventoryAlertRecipientIds(alertRecords, engineers) {
+  const recipients = engineers.filter((engineer) => alertRecords.some((record) => {
+    const custodianId = record.custodianUser?._id || record.custodianUser;
+    return (custodianId && String(custodianId) === String(engineer._id))
+      || engineerMatchesInventoryAssignment(engineer, record);
+  }));
+  return [...new Set(recipients.map(({ _id }) => String(_id)))];
+}
+
+export function groupLowStockAlerts(generatedAlerts, records) {
+  const lowStockGroups = new Map();
+  const alerts = [];
+  for (const alert of generatedAlerts) {
+    if (!alert.dedupeKey.startsWith('low-stock:')) { alerts.push(alert); continue; }
+    const record = records.find(({ _id }) => String(_id) === alert.recordId);
+    const groupKey = `${normalizeMasterValue(record?.system)}:${normalizeMasterValue(record?.subsystem)}`;
+    const group = lowStockGroups.get(groupKey) || {
+      dedupeKey: `low-stock-group:${groupKey}`, recordIds: [], records: [],
+      title: `Low spare stock: ${record?.system}${record?.subsystem ? ` / ${record.subsystem}` : ''}`,
+    };
+    group.recordIds.push(alert.recordId);
+    group.records.push(`${record?.itemName}: ${record?.spareQty ?? Math.max(0, (record?.availableQuantity || 0) - (record?.reservedQuantity || 0))} available`);
+    lowStockGroups.set(groupKey, group);
+  }
+  for (const group of lowStockGroups.values()) {
+    alerts.push({ ...group, message: `${group.records.length} item(s) at or below minimum: ${group.records.slice(0, 5).join('; ')}${group.records.length > 5 ? `; and ${group.records.length - 5} more` : ''}. Review stock.` });
+  }
+  return alerts;
+}
+
 export function createAlerts(records, now, warningDays = DEFAULT_SHELF_LIFE_WARNING_DAYS) {
   const alerts = [];
   for (const record of records) {
@@ -89,27 +127,20 @@ export async function evaluateInventoryAlerts(now = new Date()) {
     ...record,
     purchaseDate: purchaseDates.get(normalizeMasterValue(record.poRef)) || null,
   }));
-  const alerts = createAlerts(recordsWithPurchaseDates, now, warningDays);
-  const [administrators, custodians] = await Promise.all([
-    User.find({ role: ROLES.ADMINISTRATIVE, isActive: true }).select('_id email').lean(),
-    User.find({
-      _id: { $in: records.map(({ custodianUser }) => custodianUser).filter(Boolean) },
-      role: ROLES.ENGINEER,
-      isActive: true,
-    }).select('_id email').lean(),
-  ]);
-  const recipientsById = new Map([...administrators, ...custodians].map((user) => [user._id.toString(), user]));
+  const alerts = groupLowStockAlerts(createAlerts(recordsWithPurchaseDates, now, warningDays), recordsWithPurchaseDates);
+  const engineers = await User.find({
+    role: ROLES.ENGINEER,
+    isActive: true,
+  }).select('_id email assignedSystems assignedSubSystems').lean();
+  const engineersById = new Map(engineers.map((user) => [String(user._id), user]));
   const recordsById = new Map(recordsWithPurchaseDates.map((record) => [String(record._id), record]));
   const activeRecipientKeys = [];
   let createdOrReactivated = 0;
   for (const alert of alerts) {
-    const record = recordsById.get(alert.recordId);
-    const recipientIds = [
-      ...administrators.map(({ _id }) => _id),
-      ...(record?.custodianUser ? [record.custodianUser] : []),
-    ];
-    for (const recipientId of new Set(recipientIds.map(String))) {
-      const recipient = recipientsById.get(recipientId);
+    const alertRecords = (alert.recordIds || [alert.recordId]).map((id) => recordsById.get(id)).filter(Boolean);
+    const recipientIds = getInventoryAlertRecipientIds(alertRecords, engineers);
+    for (const recipientId of recipientIds) {
+      const recipient = engineersById.get(recipientId);
       if (!recipient) continue;
       activeRecipientKeys.push({ recipient: recipientId, dedupeKey: alert.dedupeKey });
       const existing = await Notification.findOne({
@@ -117,7 +148,7 @@ export async function evaluateInventoryAlerts(now = new Date()) {
         dedupeKey: alert.dedupeKey,
       }).select('_id isActive').lean();
       if (!existing?.isActive) createdOrReactivated += 1;
-      const { recordId, ...notification } = alert;
+      const { recordId, recordIds, records: groupedRecords, ...notification } = alert;
       await createInventoryAlertNotification(recipient, {
         ...notification,
         link: '/functions/control-systems/inventory-upload',

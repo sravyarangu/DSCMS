@@ -157,7 +157,7 @@ export default function CurrencyMasters() {
   async function downloadTemplate() {
     setError('');
     try {
-      downloadFile(await masterDataService.downloadCurrencyImportTemplate(), 'country-currency-template.csv');
+      downloadFile(await masterDataService.downloadCurrencyImportTemplate(), 'country-currency-template.xlsx');
     } catch (requestError) {
       setError(errorMessage(requestError, 'Currency import template could not be downloaded.'));
     }
@@ -173,14 +173,14 @@ export default function CurrencyMasters() {
     setMessage('');
     try {
       const previewFileToSend = previewRecords.length
-        ? createEditedCsvFile(previewRecords, file.name)
+        ? createEditedCsvFile(previewRecords, 'edited-currency-import.csv')
         : file;
       const recordsPreview = await masterDataService.previewCurrencyImport(previewFileToSend);
       setPreviewRecords(recordsPreview);
       setPreviewDirty(false);
       if (!recordsPreview.length) setMessage('The CSV contains no data rows to preview.');
     } catch (requestError) {
-      setError(errorMessage(requestError, 'Currency CSV could not be previewed.'));
+      setError(errorMessage(requestError, 'Currency file could not be previewed.'));
     } finally {
       setSaving(false);
     }
@@ -210,7 +210,7 @@ export default function CurrencyMasters() {
     setError('');
     setMessage('');
     try {
-      const editedFile = createEditedCsvFile(previewRecords, file?.name || 'country-currency.csv');
+      const editedFile = createEditedCsvFile(previewRecords, 'edited-currency-import.csv');
       const result = await masterDataService.importCurrencies(editedFile);
       setFile(null);
       setPreviewRecords([]);
@@ -233,7 +233,7 @@ export default function CurrencyMasters() {
         setPreviewDirty(true);
       }
       setError([
-        errorMessage(requestError, 'Currency CSV could not be imported.'),
+        errorMessage(requestError, 'Currency file could not be imported.'),
         ...rowMessages,
         ...(rowErrors.length > 20 ? [`${rowErrors.length - 20} additional row error(s) omitted.`] : []),
       ].join(' '));
@@ -309,13 +309,13 @@ export default function CurrencyMasters() {
       </section>
 
       <section className="panel">
-        <div className="panel__heading">
-          <div><h2>Import Country-Currency Records</h2><p>CSV rows are inserted as pending and must be approved before use. Shared currencies may use the same ISO code for multiple countries.</p></div>
-          <button className="button button--outline" type="button" onClick={downloadTemplate} disabled={saving}>Download CSV template</button>
+          <div className="panel__heading">
+          <div><h2>Import Country-Currency Records</h2><p>Workbook rows are inserted as pending and must be approved before use. Shared currencies may use the same ISO code for multiple countries.</p></div>
+          <button className="button button--outline" type="button" onClick={downloadTemplate} disabled={saving}>Download Excel template</button>
         </div>
         <div className="form-actions">
-          <label className="field">Standard country-currency CSV
-            <input ref={fileInput} type="file" accept=".csv,text/csv" onChange={(event) => {
+          <label className="field">Country-currency workbook or CSV
+            <input ref={fileInput} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" onChange={(event) => {
               setFile(event.target.files?.[0] || null);
               setPreviewRecords([]);
               setPreviewDirty(false);
@@ -325,7 +325,7 @@ export default function CurrencyMasters() {
           </label>
           <button className="button button--outline" type="button" onClick={previewFile} disabled={saving || !file}>{saving ? 'Working…' : previewRecords.length ? 'Preview again' : 'Preview CSV'}</button>
         </div>
-        <p className="field-hint">Required columns: Country Name, ISO 4217 Currency Code, Currency Name, Currency Symbol. Existing country-code combinations are skipped; invalid rows prevent the import.</p>
+        <p className="field-hint">Required columns: Country Name, ISO 4217 Currency Code, Currency Name, Currency Symbol. Excel (.xlsx) and existing CSV imports are accepted. Existing country-code combinations are skipped; invalid rows prevent the import.</p>
         {previewRecords.length > 0 && (
           <div className="page-stack">
             <div className="panel__heading"><div><h3>Import Preview</h3><p>{previewRecords.length} row(s). Edit values or remove rows, then revalidate before uploading.</p></div></div>

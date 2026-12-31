@@ -17,9 +17,9 @@ export const controlSystemInventoryService = {
     const { data } = await api.get('/control-systems/inventory/options');
     return data.data;
   },
-  async downloadTemplate(variant) {
+  async downloadTemplate(variant, customHeaders = [], excludedHeaders = []) {
     const { data } = await api.get('/control-systems/inventory/template', {
-      params: { variant },
+      params: { variant, customHeaders: JSON.stringify(customHeaders), excludedHeaders: JSON.stringify(excludedHeaders) },
       responseType: 'blob',
     });
     return data;

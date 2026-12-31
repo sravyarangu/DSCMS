@@ -33,6 +33,7 @@ const inventoryItemSchema = new mongoose.Schema({
   healthConditionUpdatedAt: { type: Date },
   healthConditionUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   remarks: { type: String, trim: true, default: '' },
+  customFields: { type: Map, of: String, default: {} },
   sectionVariant: { type: String, enum: ['standard', 'sectionIII'] },
   importId: { type: mongoose.Schema.Types.ObjectId, ref: 'InventoryImport', index: true },
   recordFingerprint: { type: String, trim: true },

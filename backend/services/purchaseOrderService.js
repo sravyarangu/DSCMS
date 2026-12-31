@@ -36,15 +36,17 @@ function normalizeOrder(body) {
   };
 }
 
-async function validateReferences(order, { allowExistingCurrency = false } = {}) {
+async function validateReferences(order, { allowExistingCurrency = false, allowExistingVendor = false } = {}) {
   const [vendor, currency, indenter] = await Promise.all([
-    Vendor.findOne({ _id: order.vendor, isActive: true }).select('_id'),
+    Vendor.findOne(allowExistingVendor
+      ? { _id: order.vendor }
+      : { _id: order.vendor, isActive: true, approvalStatus: 'approved' }).select('_id'),
     Currency.findOne(allowExistingCurrency
       ? { _id: order.currency }
       : { _id: order.currency, isActive: true, approvalStatus: 'approved' }).select('_id'),
     User.findOne({ _id: order.indenter, isActive: true }).select('_id'),
   ]);
-  if (!vendor) throw httpError('Select an active vendor from the configured vendor records.', 400);
+  if (!vendor) throw httpError('Select an active, approved vendor from the configured vendor records.', 400);
   if (!currency) throw httpError('Select an active, approved currency from the configured country-currency records.', 400);
   if (!indenter) throw httpError('Select an active indenter from the configured user records.', 400);
 }
@@ -58,7 +60,7 @@ function rethrowDuplicateOrderNumber(error) {
 
 export async function getPurchaseOrderOptions() {
   const [vendors, currencies, indenters] = await Promise.all([
-    Vendor.find({ isActive: true }).select('vendorCode vendorName').sort({ vendorCode: 1 }).lean(),
+    Vendor.find({ isActive: true, approvalStatus: 'approved' }).select('vendorCode vendorName').sort({ vendorCode: 1 }).lean(),
     Currency.find({ isActive: true, approvalStatus: 'approved' })
       .select('countryName code name symbol')
       .sort({ countryName: 1, code: 1 })
@@ -121,7 +123,8 @@ export async function updatePurchaseOrder(id, body, userId, role, uploadedFile) 
 
   const order = normalizeOrder(body);
   const currencyUnchanged = String(purchaseOrder.currency) === String(order.currency);
-  await validateReferences(order, { allowExistingCurrency: currencyUnchanged });
+  const vendorUnchanged = String(purchaseOrder.vendor) === String(order.vendor);
+  await validateReferences(order, { allowExistingCurrency: currencyUnchanged, allowExistingVendor: vendorUnchanged });
   Object.assign(purchaseOrder, order, { updatedBy: userId });
   if (uploadedFile) purchaseOrder.attachment = uploadedFile;
   try {

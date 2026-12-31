@@ -10,6 +10,12 @@ const itemSchema = new mongoose.Schema({
   mainCategory: { type: mongoose.Schema.Types.ObjectId, ref: 'ItemCategory' },
   subcategory: { type: mongoose.Schema.Types.ObjectId, ref: 'ItemSubcategory' },
   thresholdLevel: { type: Number, min: 0, default: 0 },
+  itemAdmin: { type: String, trim: true, default: '' },
+  userId: { type: String, trim: true, default: '' },
+  stageId: { type: String, trim: true, default: '' },
+  functionId: { type: String, trim: true, default: '' },
+  regStatus: { type: String, trim: true, default: '' },
+  regTime: { type: Date, default: Date.now },
   isActive: { type: Boolean, default: true, index: true },
 }, { timestamps: true });
 

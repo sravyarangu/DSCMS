@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAlerts, getShelfLifeEndDate } from '../services/inventoryAlertService.js';
+import { createAlerts, engineerMatchesInventoryAssignment, getInventoryAlertRecipientIds, getShelfLifeEndDate, groupLowStockAlerts } from '../services/inventoryAlertService.js';
 import { parseShelfLifeDuration } from '../services/shelfLifeService.js';
 
 test('calculates shelf life from purchase date and supports common duration units', () => {
@@ -50,6 +50,41 @@ test('creates low-stock and 30-day shelf-life warnings and surfaces unusable dur
   assert.match(alerts[0].message, /1 spare\(s\).*minimum of 2/);
   assert.match(alerts[1].message, /2030-01-01.*30 day\(s\) remaining/);
   assert.match(alerts[2].message, /expiry was not guessed/);
+});
+
+test('groups unresolved low-stock alerts by System and Sub System with stable dedupe keys', () => {
+  const records = [
+    { _id: 'a', system: 'Control', subsystem: 'Cryo', itemName: 'Valve', spareQty: 0 },
+    { _id: 'b', system: 'Control', subsystem: 'Cryo', itemName: 'Pump', spareQty: 1 },
+    { _id: 'c', system: 'Control', subsystem: 'Avionics', itemName: 'Relay', spareQty: 0 },
+  ];
+  const grouped = groupLowStockAlerts(records.map(({ _id }) => ({ dedupeKey: `low-stock:${_id}`, recordId: _id })), records);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].dedupeKey, 'low-stock-group:control:cryo');
+  assert.equal(grouped[0].recordIds.length, 2);
+  assert.match(grouped[0].message, /2 item\(s\).*Valve: 0 available; Pump: 1 available/);
+});
+
+test('routes inventory alerts only to Engineers assigned to the record System and Sub System', () => {
+  const record = { system: 'Control System', subsystem: 'Cryo' };
+  assert.equal(engineerMatchesInventoryAssignment({ assignedSystems: ['control system'], assignedSubSystems: ['CRYO'] }, record), true);
+  assert.equal(engineerMatchesInventoryAssignment({ assignedSystems: ['Control System'], assignedSubSystems: ['Valve'] }, record), false);
+  assert.equal(engineerMatchesInventoryAssignment({ assignedSystems: ['Instrumentation'] }, record), false);
+  assert.equal(engineerMatchesInventoryAssignment({ assignedSystems: [{ name: 'Control System' }], assignedSubSystems: [] }, record), true);
+});
+
+test('routes grouped low-stock notifications to matching active Engineers and explicit custodians only', () => {
+  const alertRecords = [
+    { _id: 'item-a', system: 'Control System', subsystem: 'Cryo', custodianUser: 'custodian-id' },
+    { _id: 'item-b', system: 'Control System', subsystem: 'Cryo' },
+  ];
+  const engineers = [
+    { _id: 'assigned-id', assignedSystems: ['Control System'], assignedSubSystems: ['Cryo'] },
+    { _id: 'custodian-id', assignedSystems: [], assignedSubSystems: [] },
+    { _id: 'wrong-subsystem', assignedSystems: ['Control System'], assignedSubSystems: ['Avionics'] },
+    { _id: 'wrong-system', assignedSystems: ['Instrumentation'], assignedSubSystems: ['Cryo'] },
+  ];
+  assert.deepEqual(getInventoryAlertRecipientIds(alertRecords, engineers), ['assigned-id', 'custodian-id']);
 });
 
 test('reports missing posted receipt dates instead of calculating an installation-year estimate', () => {

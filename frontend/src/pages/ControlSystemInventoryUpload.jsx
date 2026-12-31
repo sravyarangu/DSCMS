@@ -47,14 +47,17 @@ function downloadFile(blob, filename) {
   window.URL.revokeObjectURL(url);
 }
 
-export default function ControlSystemInventoryUpload() {
+export default function ControlSystemInventoryUpload({ view = 'all' }) {
   const { user } = useAuth();
   const canImport = ['Administrative', 'Supervisor'].includes(user?.role);
   const canManageMasters = user?.role === 'Administrative';
   const canViewHistory = canImport;
   const canUpdateHealthCondition = usePermission('inventory.condition.update');
   const [options, setOptions] = useState({ systems: [], subsystems: {}, locations: [], conditions: [], engineers: [] });
+  const [templateOptions, setTemplateOptions] = useState({});
   const [variant, setVariant] = useState('standard');
+  const [excludedHeaders, setExcludedHeaders] = useState([]);
+  const [customHeaderDraft, setCustomHeaderDraft] = useState('');
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [defaultCustodianUserId, setDefaultCustodianUserId] = useState('');
@@ -84,6 +87,7 @@ export default function ControlSystemInventoryUpload() {
       .then(([referenceOptions, inventoryData, imports]) => {
         if (!active) return;
         setOptions(referenceOptions);
+        setTemplateOptions(referenceOptions.templates || {});
         setRecords(inventoryData.records);
         setTotal(inventoryData.total);
         setHistory(imports);
@@ -102,7 +106,8 @@ export default function ControlSystemInventoryUpload() {
     setWorking(true);
     setError('');
     try {
-      const blob = await controlSystemInventoryService.downloadTemplate(variant);
+      const customHeaders = customHeaderDraft.split(/[\r\n,]+/).map((header) => header.trim()).filter(Boolean);
+      const blob = await controlSystemInventoryService.downloadTemplate(variant, canManageMasters ? customHeaders : [], excludedHeaders);
       downloadFile(blob, `control-systems-inventory-${variant}.xlsx`);
     } catch (requestError) {
       setError(requestError.response?.data?.message || 'Excel template could not be downloaded.');
@@ -208,24 +213,35 @@ export default function ControlSystemInventoryUpload() {
   return (
     <div className="page-stack">
       <PageHeader
-        title="Inventory Data Upload"
+        title={view === 'overview' ? 'Control Systems Inventory' : 'Import Inventory'}
         eyebrow="CONTROL SYSTEMS"
-        description="Import validated Excel records into MongoDB. Uploaded workbooks are not used as the live inventory source."
+        description={view === 'overview' ? 'Search and review Control Systems inventory records.' : 'Download the approved workbook, validate the preview, and import records into MongoDB.'}
         breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Functions' }, { label: 'Control Systems' }, { label: 'Inventory Data Upload' }]}
+        actions={view === 'import' ? <Link className="button button--outline" to="/functions/control-systems/inventory">Inventory Overview</Link> : null}
       />
-      {error && <ErrorState message={error} />}
+      {error && <ErrorState message={error} onRetry={() => setRefreshKey((value) => value + 1)} />}
       {message && <p className="form-success" role="status">{message}</p>}
 
-      {canImport && (
+      {view === 'import' && !canImport && <section className="panel"><div className="panel__heading"><div><h2>Import access required</h2><p>Your role can review inventory, but cannot upload or import inventory workbooks.</p></div><Link className="button button--outline" to="/functions/control-systems/inventory">Open Inventory Overview</Link></div></section>}
+
+      {view !== 'overview' && canImport && (
         <section className="panel">
-          <div className="panel__heading"><div><h2>Upload Inventory Workbook</h2><p>Only approved .xlsx templates are accepted; imports are all-or-nothing.</p></div></div>
+          <div className="panel__heading"><div><h2>Upload Inventory Workbook</h2><p>Standard inventory headings stay fixed. Administrators can add optional headings for extra tracking; imports remain all-or-nothing.</p></div></div>
           <div className="form-grid">
             <label className="field">Template variant
-              <select value={variant} onChange={(event) => setVariant(event.target.value)}>
+              <select value={variant} onChange={(event) => { setVariant(event.target.value); setExcludedHeaders([]); }}>
                 <option value="standard">Standard</option>
                 <option value="sectionIII">Section III</option>
               </select>
             </label>
+            {templateOptions[variant] && <fieldset className="field field--wide template-column-options"><legend>Standard template columns</legend><p className="field-hint">Uncheck optional columns you do not need. Required headings remain in the workbook so existing import validation and mapping stay intact.</p><div className="template-column-options__list">{templateOptions[variant].headers.map((header) => {
+              const mandatory = templateOptions[variant].mandatoryHeaders.includes(header);
+              return <label key={header}><input type="checkbox" checked={mandatory || !excludedHeaders.includes(header)} disabled={mandatory} onChange={(event) => setExcludedHeaders((current) => event.target.checked ? current.filter((value) => value !== header) : [...current, header])} />{header}{mandatory ? ' · required' : ''}</label>;
+            })}</div></fieldset>}
+            {canManageMasters && <label className="field field--wide">Administrator-defined optional headings
+              <textarea rows={3} value={customHeaderDraft} onChange={(event) => setCustomHeaderDraft(event.target.value)} placeholder="Enter additional headings" aria-describedby="custom-inventory-heading-help" />
+              <small id="custom-inventory-heading-help" className="field-hint">Enter one heading per line or separate headings with commas. Values are retained with each imported record. Use up to 9 unique headings that do not duplicate standard columns.</small>
+            </label>}
             <div className="field"><span>Download Excel Template</span><button className="button button--outline" type="button" onClick={downloadTemplate} disabled={working}>Download template</button></div>
             <label className="field">Select Excel File<input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => {
               setFile(event.target.files?.[0] || null);
@@ -246,7 +262,7 @@ export default function ControlSystemInventoryUpload() {
         </section>
       )}
 
-      {preview && (
+      {view !== 'overview' && preview && (
         <section className="panel">
           <div className="panel__heading">
             <div>
@@ -336,7 +352,7 @@ export default function ControlSystemInventoryUpload() {
         </section>
       )}
 
-      {canViewHistory && (
+      {view !== 'overview' && canViewHistory && (
         <section className="panel">
           <div className="panel__heading"><div><h2>Import History</h2><p>Recorded upload attempts and outcomes.</p></div></div>
           <div className="table-scroll">
@@ -360,7 +376,7 @@ export default function ControlSystemInventoryUpload() {
         </section>
       )}
 
-      <section className="panel">
+      {view !== 'import' && <section className="panel">
         <div className="panel__heading"><div><h2>Imported Control Systems Inventory</h2><p>Inventory records are retrieved from MongoDB.</p></div></div>
         <form className="form-grid" onSubmit={applyFilters}>
           <label className="field">Search item, tag, serial, model, custodian or PO reference<input value={filterDraft.search} onChange={(event) => setFilterDraft({ ...filterDraft, search: event.target.value })} /></label>
@@ -377,7 +393,7 @@ export default function ControlSystemInventoryUpload() {
         </form>
         <div className="table-scroll">
           <table className="records-table">
-          <thead><tr><th>S. No.</th><th>System</th><th>Sub system</th><th>Item</th><th>Inservice/Spare</th><th>Tag No</th><th>Location</th><th>Model</th><th>Sr. No</th><th>Make</th><th>Year of Mfg</th><th>Year of Installation</th><th>Service / Shelf Life</th><th>Custodian</th><th>PO Ref</th><th>Purchase date</th><th>Shelf-life end</th><th>Qty</th><th>Spares</th><th>Installed Qty</th><th>Spare QTY</th><th>Minimum Spare Qty</th><th>Health condition</th><th>Remarks</th><th>Description</th><th>Firmware Version</th><th>Serial No</th><th>Variant</th></tr></thead>
+          <thead><tr><th>S. No.</th><th>System</th><th>Sub system</th><th>Item</th><th>Inservice/Spare</th><th>Tag No</th><th>Location</th><th>Model</th><th>Sr. No</th><th>Make</th><th>Year of Mfg</th><th>Year of Installation</th><th>Service / Shelf Life</th><th>Custodian</th><th>PO Ref</th><th>Purchase date</th><th>Shelf-life end</th><th>Qty</th><th>Spares</th><th>Installed Qty</th><th>Spare QTY</th><th>Minimum Spare Qty</th><th>Health condition</th><th>Remarks</th><th>Description</th><th>Firmware Version</th><th>Serial No</th><th>Additional fields</th><th>Variant</th></tr></thead>
             <tbody>{records.length ? records.map((record) => (
               <tr key={record._id}>
               <td>{record.sNo || '—'}</td><td>{record.system}</td><td>{record.subsystem || '—'}</td><td>{record.itemName}</td><td>{record.serviceClassification || '—'}</td><td>{record.tagNumber || '—'}</td><td>{record.location || '—'}</td><td>{record.modelNumber || '—'}</td><td>{record.srNo || '—'}</td><td>{record.manufacturer || '—'}</td><td>{record.yearOfMfg || '—'}</td><td>{record.yearOfInstallation || '—'}</td><td>{record.serviceShelfLife || '—'}</td><td>{record.custodianName ? `${record.custodianUserId} — ${record.custodianName}` : record.custodian || '—'}</td><td>{record.poRef || '—'}</td><td>{record.purchaseDate ? new Date(record.purchaseDate).toLocaleDateString() : record.poRef ? 'No posted receipt' : '—'}</td><td>{record.shelfLifeEndDate ? new Date(record.shelfLifeEndDate).toLocaleDateString() : record.serviceShelfLife ? 'Not calculable' : '—'}</td><td>{record.qty ?? '—'}</td><td>{record.spares || '—'}</td><td>{record.installedQty ?? '—'}</td><td>{record.spareQty ?? '—'}</td><td>{record.minimumSpareQty ?? '—'}</td><td>{canEditHealthCondition(user, record, canUpdateHealthCondition) ? (
@@ -392,9 +408,9 @@ export default function ControlSystemInventoryUpload() {
                     <option key={condition} value={condition}>{condition}</option>
                   ))}
                 </select>
-              ) : record.healthConditionStatus || '—'}</td><td>{record.remarks || '—'}</td><td>{record.description || '—'}</td><td>{record.firmwareVersion || '—'}</td><td>{record.serialNumber || '—'}</td><td>{record.sectionVariant}</td>
+              ) : record.healthConditionStatus || '—'}</td><td>{record.remarks || '—'}</td><td>{record.description || '—'}</td><td>{record.firmwareVersion || '—'}</td><td>{record.serialNumber || '—'}</td><td>{Object.entries(record.customFields || {}).filter(([, value]) => value !== "").map(([name, value]) => <div key={name}><strong>{name}:</strong> {value}</div>)}</td><td>{record.sectionVariant}</td>
               </tr>
-          )) : <tr><td colSpan="28">No imported inventory records match these filters.</td></tr>}</tbody>
+          )) : <tr><td colSpan="29">No imported inventory records match these filters.</td></tr>}</tbody>
           </table>
         </div>
         <div className="form-actions">
@@ -402,7 +418,7 @@ export default function ControlSystemInventoryUpload() {
           <button className="button button--outline" type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1}>Previous</button>
           <button className="button button--outline" type="button" onClick={() => setPage((current) => current + 1)} disabled={page * PAGE_SIZE >= total}>Next</button>
         </div>
-      </section>
+      </section>}
     </div>
   );
 }
