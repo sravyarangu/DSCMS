@@ -32,6 +32,7 @@ export default function Sidebar({ collapsed = false, notificationCount = 0 }) {
                   type="button"
                   className={`nav-link nav-link--group ${activeGroup === label ? 'is-active' : ''}`}
                   title={collapsed ? label : undefined}
+                  aria-label={label}
                   aria-expanded={expanded === label}
                   onClick={() => setExpanded((current) => current === label ? '' : label)}
                 >
@@ -46,6 +47,7 @@ export default function Sidebar({ collapsed = false, notificationCount = 0 }) {
                         key={child.path}
                         to={child.path}
                         title={collapsed ? child.label : undefined}
+                        aria-label={child.label}
                         className={({ isActive }) => `nav-link nav-link--child ${isActive ? 'is-active' : ''}`}
                       >
                         <span>{child.label}</span>
@@ -59,6 +61,7 @@ export default function Sidebar({ collapsed = false, notificationCount = 0 }) {
                 to={path}
                 end={path === '/'}
                 title={collapsed ? label : undefined}
+                aria-label={label}
                 className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}
               >
                 <Icon size={18} aria-hidden="true" />

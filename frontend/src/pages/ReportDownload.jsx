@@ -20,7 +20,7 @@ function downloadFile(blob, filename) {
 }
 
 function formatCell(value, column) {
-  if (value === null || value === undefined || value === '') return 'â€”';
+  if (value === null || value === undefined || value === '') return '-';
   if (typeof value === 'boolean') return value ? 'Active' : 'Inactive';
   if (/date|created at|updated at|recorded at/i.test(column)) {
     const date = new Date(value);
@@ -130,13 +130,13 @@ export default function ReportDownload({ title, reportId }) {
 
       <section className="panel report-results-panel">
         <div className="panel__heading report-results-heading">
-          <div><span className="report-results-eyebrow">SATISH DHAWAN SPACE CENTRE Â· SHAR</span><h2>{result?.title || title}</h2><p>{loading ? 'Loading current database recordsâ€¦' : `${result?.matchedRows ?? 0} of ${result?.totalRows ?? 0} record(s) match these filters.`}</p></div>
+          <div><span className="report-results-eyebrow">SDSC SHAR</span><h2>{result?.title || title}</h2><p>{loading ? 'Loading current database recordsâ€¦' : `${result?.matchedRows ?? 0} of ${result?.totalRows ?? 0} record(s) match these filters.`}</p></div>
           <div className="report-export-actions"><button className="button button--outline" type="button" onClick={() => window.print()} disabled={loading || rows.length === 0}><Download size={16} /> Download PDF</button><button className="button button--primary" type="button" onClick={() => downloadReport('xlsx')} disabled={loading || downloading || rows.length === 0}><Download size={16} />{downloading ? 'Preparing…' : 'Download Excel'}</button></div>
         </div>
         {!hasViewed ? <EmptyState title="Select View to load this report" message="Choose search and date filters if needed, then select View to display current database records." /> : loading ? <Loading label={`Loading ${title.toLowerCase()} report…`} /> : error ? null : rows.length === 0 ? (
           <EmptyState title="Report is null" message="No records match this report and filter selection. There is no data to download." />
         ) : (
-          <div className="table-scroll report-table-scroll"><table className="records-table report-table"><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={`${rowIndex}:${String(row[0] ?? '')}`}>{columns.map((column, columnIndex) => <td key={`${column}:${columnIndex}`}>{formatCell(row[columnIndex], column)}</td>)}</tr>)}</tbody></table></div>
+          <div className="table-scroll report-table-scroll"><table className="records-table report-table"><thead><tr>{columns.map((column) => <th className={/item|description/i.test(column) ? 'report-table__wide-column' : ''} key={column}>{column}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={`${rowIndex}:${String(row[0] ?? '')}`}>{columns.map((column, columnIndex) => <td className={/item|description/i.test(column) ? 'report-table__wide-column' : ''} key={`${column}:${columnIndex}`}>{formatCell(row[columnIndex], column)}</td>)}</tr>)}</tbody></table></div>
         )}
       </section>
     </div>

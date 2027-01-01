@@ -19,23 +19,18 @@ export async function download(request, response) {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'DSCMS';
     const sheet = workbook.addWorksheet(report.title.slice(0, 31));
-    sheet.mergeCells(1, 1, 1, report.headers.length);
-    sheet.getCell(1, 1).value = 'SATISH DHAWAN SPACE CENTRE (SDSC SHAR)';
-    sheet.getCell(1, 1).alignment = { horizontal: 'center' };
-    sheet.getCell(1, 1).font = { bold: true, size: 15, color: { argb: 'FF12325F' } };
-    sheet.mergeCells(2, 1, 2, report.headers.length);
-    sheet.getCell(2, 1).value = report.title;
-    sheet.getCell(2, 1).alignment = { horizontal: 'center' };
-    sheet.getCell(2, 1).font = { bold: true, size: 12 };
-    sheet.addRow([]);
     const header = sheet.addRow(report.headers);
     header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF123A70' } };
     header.alignment = { vertical: 'middle', wrapText: true };
-    for (const row of report.rows) sheet.addRow(row);
-    sheet.views = [{ state: 'frozen', ySplit: 4 }];
-    sheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + report.rows.length, column: report.headers.length } };
-    sheet.columns.forEach((column) => { column.width = Math.min(34, Math.max(14, ...column.values.map((value) => String(value ?? '').length + 2))); });
+    for (const row of report.rows) sheet.addRow(row.map((value) => value === null || value === undefined || value === '' ? '-' : value));
+    sheet.views = [{ state: 'frozen', ySplit: 1 }];
+    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1 + report.rows.length, column: report.headers.length } };
+    sheet.columns.forEach((column) => {
+      const maxLength = Math.max(14, ...column.values.map((value) => String(value ?? '').length + 2));
+      column.width = Math.min(80, maxLength);
+      column.alignment = { vertical: 'top', wrapText: true };
+    });
     const buffer = await workbook.xlsx.writeBuffer();
     const filename = report.filename.replace(/\.csv$/i, '.xlsx');
     response.set({

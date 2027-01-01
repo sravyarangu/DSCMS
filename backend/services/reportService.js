@@ -69,8 +69,8 @@ const REPORTS = Object.freeze({
     },
   },
   'equipment-stock-details': {
-    headers: ['Source', 'Equipment ID', 'Item Code', 'Description', 'Location', 'Serial', 'Status', 'Stage', 'Approved By (ID : Name)', 'Custodian', 'Warranty Date', 'Recorded At'],
-    dateIndex: 11,
+    headers: ['Source', 'Equipment ID', 'Item Code', 'Description', 'Location', 'Serial', 'Status', 'Stage', 'Approved ID', 'Approved Name', 'Custodian', 'Warranty Date', 'Recorded At'],
+    dateIndex: 12,
     locationIndex: 4,
     async rows(actor) {
       const equipment = await Equipment.find()
@@ -84,7 +84,7 @@ const REPORTS = Object.freeze({
       const equipmentRows = equipment.map((record) => [
         'Equipment', record.equipmentId, record.itemCode, record.item?.description, record.storageLocation?.name,
         record.serialNumber, record.status, record.receipt?.status === 'Posted' ? 'Verified' : 'Not verified',
-        record.receipt?.approvedBy ? `${record.receipt.approvedBy.userId} : ${record.receipt.approvedBy.name}` : '',
+        record.receipt?.approvedBy?.userId, record.receipt?.approvedBy?.name,
         '', record.warrantyDate, record.createdAt,
       ]);
       const assigned = [ROLES.ENGINEER, ROLES.APPROVER].includes(actor.role)
@@ -92,7 +92,7 @@ const REPORTS = Object.freeze({
       const inventoryRows = imported.filter((record) => !assigned || assigned.has(String(record.system).toLowerCase())).map((record) => [
         'Control Systems Inventory', record.tagNumber || record.sNo, record.srNo || record.itemName, record.description || record.itemName,
         record.location, record.serialNumber || record.srNo, record.healthConditionStatus || '—',
-        record.approvalStatus === 'approved' ? 'Verified' : 'Not verified', '',
+        record.approvalStatus === 'approved' ? 'Verified' : 'Not verified', '', '',
         record.custodianUserId && record.custodianName ? `${record.custodianUserId} : ${record.custodianName}` : record.custodianUserId || record.custodianName || record.custodian,
         '', record.updatedAt || record.createdAt,
       ]);
@@ -100,11 +100,14 @@ const REPORTS = Object.freeze({
     },
   },
   vendor: {
-    headers: ['Vendor Code', 'Vendor Name', 'Active', 'Approval Status', 'Created At'],
-    dateIndex: 4,
+    headers: ['Vendor Code', 'Vendor Name', 'Active', 'Approval Status', 'Approved ID', 'Approved Name', 'Created At'],
+    dateIndex: 6,
     async rows() {
-      const vendors = await Vendor.find().sort({ vendorCode: 1 }).lean();
-      return vendors.map((vendor) => [vendor.vendorCode, vendor.vendorName, vendor.isActive, vendor.approvalStatus || 'Pending review', vendor.createdAt]);
+      const vendors = await Vendor.find().populate('approvedBy', 'userId name').sort({ vendorCode: 1 }).lean();
+      return vendors.map((vendor) => [
+        vendor.vendorCode, vendor.vendorName, vendor.isActive, vendor.approvalStatus || 'Pending review',
+        vendor.approvedBy?.userId, vendor.approvedBy?.name, vendor.createdAt,
+      ]);
     },
   },
   'purchase-order': {
@@ -125,7 +128,7 @@ const REPORTS = Object.freeze({
     },
   },
   'item-requests': {
-    headers: ['Request ID', 'Date', 'Requester ID', 'Requester', 'System', 'Subsystem', 'Custodian ID', 'Custodian', 'Purpose', 'Items', 'Status'],
+    headers: ['Request ID', 'Date', 'Requester ID', 'Requester', 'System', 'Subsystem', 'Approved ID', 'Approved Name', 'Purpose', 'Items', 'Status'],
     dateIndex: 1,
     async rows(actor) {
       const sectionFilter = await getSectionRecordFilter(actor);
@@ -277,14 +280,10 @@ export async function getReportData(reportId, actor, filters = {}) {
   }
   const sourceRows = await report.rows(actor);
   const filtered = filterReportRows(report.headers, sourceRows, report.dateIndex, filters);
-  const commonColumns = ['Stage', 'Approved By (ID : Name)', 'Custodian'];
-  const extraColumns = commonColumns.filter((column) => !report.headers.includes(column));
-  const columns = [...report.headers, ...extraColumns];
-  const statusColumn = report.headers.findIndex((column) => /^(status|approval status)$/i.test(column));
-  const rows = filtered.rows.map((row) => [
-    ...row,
-    ...extraColumns.map((column) => column === 'Stage' && statusColumn >= 0 ? row[statusColumn] : ''),
-  ]);
+  const columns = report.headers;
+  const rows = filtered.rows.map((row) => row.map((value) => (
+    value === null || value === undefined || value === '' ? '-' : value
+  )));
   const title = reportId.replaceAll('-', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
   return {
     filename: `${reportId}-${new Date().toISOString().slice(0, 10)}.csv`,
